@@ -1,7 +1,17 @@
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:repositories/repositories.dart';
+
+/// What every driver uploads: server type, title, help text, icon.
+const _documents = [
+  ('LICENSE', 'Driving licence', 'Front side, all details readable', Icons.drive_eta_rounded),
+  ('AADHAAR', 'Aadhaar (masked)', 'Use the masked Aadhaar: only the last 4 digits visible', Icons.badge_rounded),
+  ('RC', 'Vehicle registration (RC)', 'Registration certificate of your vehicle', Icons.local_shipping_rounded),
+  ('INSURANCE', 'Vehicle insurance', 'The policy that is valid today', Icons.security_rounded),
+  ('PHOTO', 'Your photo', 'A clear selfie, face fully visible', Icons.face_rounded),
+];
 
 class DriverDocumentsScreen extends ConsumerStatefulWidget {
   const DriverDocumentsScreen({super.key});
@@ -11,229 +21,167 @@ class DriverDocumentsScreen extends ConsumerStatefulWidget {
 }
 
 class _DriverDocumentsScreenState extends ConsumerState<DriverDocumentsScreen> {
-  bool _isLoading = true;
   Map<String, dynamic>? _profile;
+  String? _error;
+  String? _uploading;
 
   @override
   void initState() {
     super.initState();
-    _loadProfile();
+    _load();
   }
 
-  Future<void> _loadProfile() async {
-    setState(() => _isLoading = true);
-    final repo = ref.read(driverRepositoryProvider);
-    final res = await repo.getProfile();
+  Future<void> _load() async {
+    final result = await ref.read(driverRepositoryProvider).getProfile();
     if (!mounted) return;
-    res.match(
-      (_) => setState(() => _isLoading = false),
+    result.match(
+      (failure) => setState(() => _error = failure.message),
       (data) => setState(() {
         _profile = data;
-        _isLoading = false;
+        _error = null;
       }),
+    );
+  }
+
+  void _say(String message) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _upload(String type) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_rounded),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null) return;
+
+    XFile? photo;
+    try {
+      // Resized so it stays readable and well under the server's 5 MB limit.
+      photo = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 80,
+        preferredCameraDevice: type == 'PHOTO' ? CameraDevice.front : CameraDevice.rear,
+      );
+    } catch (_) {
+      if (mounted) _say('Could not open the camera or gallery.');
+      return;
+    }
+    if (photo == null || !mounted) return;
+
+    setState(() => _uploading = type);
+    final result = await ref.read(driverRepositoryProvider).uploadDocument(type, photo.path);
+    if (!mounted) return;
+    setState(() => _uploading = null);
+    result.match(
+      (failure) => _say('Upload failed: ${failure.message}'),
+      (_) {
+        _say('Uploaded. We will review it.');
+        _load();
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final driver = _profile ?? {};
-    final vehicle = driver['vehicle'] as Map<String, dynamic>?;
-    final licenseNumber = driver['licenseNumber'] ?? 'DL-0420180019284';
-    final regNumber = vehicle?['registrationNumber'] ?? 'DL4TA2026';
-
+    final profile = _profile;
     return Scaffold(
       backgroundColor: RaftarColors.surfaceMuted,
       appBar: AppBar(
-        title: const Text('Compliance Documents', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Documents', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: RaftarColors.navy,
+        titleTextStyle: RaftarTheme.navyTitleStyle,
+        systemOverlayStyle: RaftarTheme.navyOverlayStyle,
         foregroundColor: RaftarColors.white,
-        elevation: 0,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(RaftarSpacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Verification Notice
-                  Container(
-                    padding: const EdgeInsets.all(RaftarSpacing.md),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFA5D6A7)),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.verified_user_rounded, color: Color(0xFF2E7D32), size: 24),
-                        SizedBox(width: RaftarSpacing.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'All Mandatory Documents Verified',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Your account has full compliance clearance to accept city & intercity logistics trips.',
-                                style: TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: RaftarSpacing.md),
-
-                  // Documents List
-                  _buildDocumentCard(
-                    title: 'Commercial Driving License',
-                    docNumber: licenseNumber,
-                    icon: Icons.drive_eta_rounded,
-                    status: 'VERIFIED',
-                    expiryDate: '15 March 2034',
-                    category: 'Light & Medium Goods Vehicle (LMV-GV)',
-                  ),
-                  const SizedBox(height: RaftarSpacing.sm),
-
-                  _buildDocumentCard(
-                    title: 'Aadhaar Identity Card',
-                    docNumber: 'XXXX-XXXX-9921',
-                    icon: Icons.badge_rounded,
-                    status: 'VERIFIED',
-                    expiryDate: 'Lifetime Valid',
-                    category: 'UIDAI Government Identity Verified',
-                  ),
-                  const SizedBox(height: RaftarSpacing.sm),
-
-                  _buildDocumentCard(
-                    title: 'Vehicle Registration Certificate (RC)',
-                    docNumber: regNumber,
-                    icon: Icons.local_shipping_rounded,
-                    status: 'VERIFIED',
-                    expiryDate: '24 June 2031',
-                    category: 'Yellow Plate Commercial Goods Carrier',
-                  ),
-                  const SizedBox(height: RaftarSpacing.sm),
-
-                  _buildDocumentCard(
-                    title: 'Commercial Insurance Policy',
-                    docNumber: 'POL-COMM-2026-88192',
-                    icon: Icons.security_rounded,
-                    status: 'VERIFIED',
-                    expiryDate: '10 November 2027',
-                    category: 'Comprehensive Third-Party & Cargo Cover',
-                  ),
-                  const SizedBox(height: RaftarSpacing.xl),
-
-                  // Update Request Notice
-                  Center(
-                    child: TextButton.icon(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Document renewal portal: contact partner support')),
-                        );
-                      },
-                      icon: const Icon(Icons.upload_file),
-                      label: const Text('Need to update an expired document? Submit Here'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      body: profile == null
+          ? Center(
+              child: _error == null
+                  ? const CircularProgressIndicator()
+                  : TextButton(onPressed: _load, child: Text('$_error\nTap to retry')),
+            )
+          : RefreshIndicator(onRefresh: _load, child: _list(profile)),
     );
   }
 
-  Widget _buildDocumentCard({
-    required String title,
-    required String docNumber,
-    required IconData icon,
-    required String status,
-    required String expiryDate,
-    required String category,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: RaftarColors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: RaftarColors.border),
-      ),
+  Widget _list(Map<String, dynamic> profile) {
+    final uploaded = {
+      for (final d in (profile['documents'] as List? ?? const []))
+        (d as Map)['documentType']: d,
+    };
+    final kyc = '${profile['kycStatus'] ?? 'PENDING'}';
+    final missing = _documents.where((d) => !uploaded.containsKey(d.$1)).length;
+    final message = switch (kyc) {
+      'APPROVED' => 'You are approved. Replacing an approved document sends you back for review.',
+      'REJECTED' => 'A document was rejected. Upload it again.',
+      _ when missing > 0 => 'Upload $missing more to be reviewed.',
+      _ => 'Your documents are under review.',
+    };
+    return ListView(
       padding: const EdgeInsets.all(RaftarSpacing.md),
+      children: [
+        RaftarCard(child: Text(message, style: const TextStyle(fontWeight: FontWeight.bold))),
+        for (final (type, title, help, icon) in _documents) ...[
+          const SizedBox(height: RaftarSpacing.sm),
+          _card(type, title, help, icon, uploaded[type]),
+        ],
+      ],
+    );
+  }
+
+  Widget _card(String type, String title, String help, IconData icon, Map<dynamic, dynamic>? doc) {
+    final (label, color) = switch (doc?['status']) {
+      'APPROVED' => ('Approved', RaftarColors.success),
+      'REJECTED' => ('Rejected', RaftarColors.error),
+      'PENDING' => ('Under review', RaftarColors.warning),
+      _ => ('Not uploaded', RaftarColors.textSecondary),
+    };
+    final reason = doc?['rejectionReason'] as String?;
+    return RaftarCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundColor: RaftarColors.primary.withValues(alpha: 0.1),
-                      child: Icon(icon, size: 20, color: RaftarColors.primary),
-                    ),
-                    const SizedBox(width: RaftarSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.navy),
-                          ),
-                          Text(
-                            docNumber,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              Icon(icon, color: RaftarColors.primary),
               const SizedBox(width: RaftarSpacing.sm),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.check_circle, size: 12, color: RaftarColors.success),
-                    const SizedBox(width: 4),
-                    Text(
-                      status,
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: RaftarColors.success),
-                    ),
-                  ],
-                ),
-              ),
+              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))),
+              Text(label, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
             ],
           ),
-          const Divider(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  category,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: RaftarColors.textTertiary),
-                ),
-              ),
-              const SizedBox(width: RaftarSpacing.sm),
-              Text('Exp: $expiryDate', style: const TextStyle(fontSize: 11, color: RaftarColors.textSecondary)),
-            ],
+          const SizedBox(height: RaftarSpacing.xs),
+          Text(help, style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary)),
+          if (reason != null)
+            Text('Reason: $reason', style: const TextStyle(color: RaftarColors.error, fontSize: 12)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _uploading == type
+                ? const Padding(
+                    padding: EdgeInsets.all(RaftarSpacing.sm),
+                    child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : TextButton.icon(
+                    icon: const Icon(Icons.upload_rounded, size: 18),
+                    label: Text(doc == null ? 'Upload' : 'Replace'),
+                    onPressed: _uploading == null ? () => _upload(type) : null,
+                  ),
           ),
         ],
       ),

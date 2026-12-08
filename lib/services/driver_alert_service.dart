@@ -1,5 +1,5 @@
+import 'package:design_system/design_system.dart';
 import 'dart:async';
-import 'dart:ui' show Color;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -119,13 +119,13 @@ class DriverAlertService {
       _onActionCallback = onAction;
     }
 
-    final fare = order['estimatedFare'] ?? order['finalFare'] ?? 180;
+    final fare = order['estimatedFare'] ?? order['finalFare'] ?? 0;
     final pickupRaw = order['pickup'];
     final dropRaw = order['drop'];
     final pickup = (pickupRaw is Map ? pickupRaw['address'] : order['pickupAddress'])?.toString() ?? 'Pickup Address';
     final drop = (dropRaw is Map ? dropRaw['address'] : order['dropAddress'])?.toString() ?? 'Drop Address';
-    final pkg = (order['packageType'] ?? 'Commercial Goods').toString();
-    final dist = order['estimatedDistanceKm'] ?? 8.5;
+    final pkg = (order['packageType'] ?? 'Goods').toString();
+    final dist = order['estimatedDistanceKm'] ?? '—';
 
     // 1. Play in-app audio chime loop
     try {
@@ -153,7 +153,7 @@ class DriverAlertService {
       ongoing: true,
       autoCancel: false,
       timeoutAfter: 32000,
-      color: const Color(0xFFFF6B00), // Raftar Brand Orange
+      color: RaftarColors.warning, // Raftar Brand Orange
       actions: const <AndroidNotificationAction>[
         AndroidNotificationAction(
           'accept_order',
@@ -173,7 +173,7 @@ class DriverAlertService {
     try {
       await _notificationsPlugin.show(
         id: _notificationId,
-        title: '🚨 NEW FLEET ORDER • ₹$fare',
+        title: '🚨 NEW ORDER • You earn ₹${(((fare as num) - ((order['tollAmount'] as num?) ?? 0)) * 0.85 + ((order['tollAmount'] as num?) ?? 0)).round()}',
         body: '📦 $pkg ($dist km)\n📍 $pickup\n🎯 $drop',
         notificationDetails: notificationDetails,
         payload: bookingId,

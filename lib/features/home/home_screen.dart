@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart' show ServiceStatus;
 import 'package:go_router/go_router.dart';
+import 'package:shared_widgets/shared_widgets.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:repositories/repositories.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -23,11 +25,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
+  late final DriverAlertService _alertService;
 
   bool _isOnline = false;
   bool _isTogglingStatus = false;
   bool _isLoadingDashboard = true;
-  bool _isSimulatingOrder = false;
   bool _isPerformingOrderAction = false;
   Map<String, dynamic>? _dashboardData;
   String? _errorMessage;
@@ -38,6 +40,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   String? _currentIncomingOrderId;
   bool _isIncomingModalShowing = false;
   Timer? _locationHeartbeatTimer;
+  Timer? _waitingTickerTimer;
+  DateTime? _localArrivedAt;
+  bool _showBookingAmount = true;
+  int _defaultFreeLoadingMin = 15;
+  double _defaultWaitingChargePerMin = 2.0;
+  bool _goHomeMode = false;
+  bool _togglingGoHome = false;
 
   @override
   void initState() {
@@ -59,13 +68,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         .listen(_onServiceStatusChanged);
 
     // Wire notification action clicks from lock screen / Heads-Up popup
-    ref.read(driverAlertServiceProvider).setActionCallback((bookingId, accepted) {
+    _alertService = ref.read(driverAlertServiceProvider);
+    _alertService.setActionCallback((bookingId, accepted) {
       if (!mounted) return;
       if (accepted) {
         if (_isIncomingModalShowing) {
           Navigator.of(context, rootNavigator: true).pop(true);
         } else {
-          _executeTripStep(bookingId, 'accept', 180, 'RG-001');
+          _executeTripStep(bookingId, 'accept', 0, '');
         }
       } else {
         if (_isIncomingModalShowing) {
@@ -74,14 +84,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       }
     });
 
+    _fetchDriverSettings();
     _fetchDashboard();
+  }
+
+  Future<void> _fetchDriverSettings() async {
+    try {
+      final res = await ref.read(apiClientProvider).get('/api/v1/app-config/driver-settings');
+      if (!mounted || res is! Map) return;
+      setState(() {
+        if (res['showBookingAmountToDriver'] is bool) {
+          _showBookingAmount = res['showBookingAmountToDriver'] as bool;
+        }
+        if (res['defaultFreeLoadingMinutes'] is num) {
+          _defaultFreeLoadingMin = (res['defaultFreeLoadingMinutes'] as num).toInt();
+        }
+        if (res['defaultWaitingChargePerMin'] is num) {
+          _defaultWaitingChargePerMin = (res['defaultWaitingChargePerMin'] as num).toDouble();
+        }
+      });
+    } catch (_) {
+      // Keep defaults on transient network error
+    }
+  }
+
+  void _ensureWaitingTicker(bool active) {
+    if (active) {
+      _waitingTickerTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _waitingTickerTimer?.cancel();
+      _waitingTickerTimer = null;
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    ref.read(driverAlertServiceProvider).stopAlert();
+    _alertService.stopAlert();
     _locationHeartbeatTimer?.cancel();
+    _waitingTickerTimer?.cancel();
     _serviceStatusSub?.cancel();
     _incomingOrderSub?.cancel();
     _bookingTakenSub?.cancel();
@@ -161,6 +204,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _fetchDashboard() async {
+    unawaited(_fetchDriverSettings());
     setState(() {
       _isLoadingDashboard = true;
       _errorMessage = null;
@@ -198,6 +242,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         setState(() {
           _dashboardData = data;
           _isOnline = effectiveOnline;
+          _goHomeMode = driver?['goHomeModeEnabled'] == true;
           _locationStatus = locStatus;
           _isLoadingDashboard = false;
         });
@@ -323,8 +368,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               } catch (_) {}
             }
             if (accepted) {
-              final fare = order['estimatedFare'] ?? order['finalFare'] ?? 180;
-              final bookingNumber = order['bookingNumber'] as String? ?? 'RG-001';
+              final fare = order['estimatedFare'] ?? order['finalFare'] ?? 0;
+              final bookingNumber = order['bookingNumber'] as String? ?? '';
               _executeTripStep(bookingId, 'accept', fare, bookingNumber);
             }
           },
@@ -346,7 +391,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         _currentIncomingOrderId = null;
         Navigator.of(context, rootNavigator: true).pop(false);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('Order accepted by another driver.'),
             backgroundColor: RaftarColors.textSecondary,
             duration: Duration(seconds: 3),
@@ -460,12 +505,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ),
             ),
             const SizedBox(height: RaftarSpacing.md),
-            const Text(
+            Text(
               'Location Access Mandatory',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: RaftarColors.navy,
+                color: RaftarColors.textPrimary,
               ),
               textAlign: TextAlign.center,
             ),
@@ -474,7 +519,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               !status.isServiceEnabled
                   ? 'Your device GPS / Location service is turned OFF. Raftar Gaddi requires GPS to match you with nearby parcel deliveries and track routes.'
                   : 'Location permission is required so customers can track your vehicle on the live map during deliveries.',
-              style: const TextStyle(fontSize: 13, color: RaftarColors.textSecondary, height: 1.4),
+              style: TextStyle(fontSize: 13, color: RaftarColors.textSecondary, height: 1.4),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: RaftarSpacing.xl),
@@ -509,7 +554,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             const SizedBox(height: RaftarSpacing.xs),
             TextButton(
               onPressed: () => Navigator.of(dialogCtx).pop(),
-              child: const Text('Cancel', style: TextStyle(color: RaftarColors.textSecondary)),
+              child: Text('Cancel', style: TextStyle(color: RaftarColors.textSecondary)),
             ),
           ],
         ),
@@ -517,52 +562,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  Future<void> _simulateOrder() async {
-    if (_isSimulatingOrder) return;
-    setState(() => _isSimulatingOrder = true);
-
-    final result = await ref.read(bookingRepositoryProvider).simulateOrder();
-
-    if (!mounted) return;
-    setState(() => _isSimulatingOrder = false);
-
-    result.match(
-      (failure) {
-        final sampleOrder = {
-          'id': 'RG-1003',
-          'bookingNumber': 'RG-1003',
-          'status': 'REQUESTED',
-          'finalFare': 850,
-          'estimatedFare': 850,
-          'pickupAddress': 'Sector 6, Rourkela',
-          'dropAddress': 'Main Market, Rourkela',
-          'packageDescription': 'Hardware Items',
-          'estimatedDistanceKm': 8.5,
-          'estimatedDurationMin': 25,
-        };
-        _showIncomingOrderModal(sampleOrder);
-      },
-      (data) {
-        _fetchDashboard();
-        if (!_isIncomingModalShowing) {
-          final orderData = data.isNotEmpty
-              ? data
-              : {
-                  'id': 'RG-1003',
-                  'bookingNumber': 'RG-1003',
-                  'status': 'REQUESTED',
-                  'finalFare': 850,
-                  'estimatedFare': 850,
-                  'pickupAddress': 'Sector 6, Rourkela',
-                  'dropAddress': 'Main Market, Rourkela',
-                  'packageDescription': 'Hardware Items',
-                  'estimatedDistanceKm': 8.5,
-                  'estimatedDurationMin': 25,
-                };
-          _showIncomingOrderModal(orderData);
-        }
-      },
-    );
+  double _cashDue(Map<String, dynamic> booking) {
+    final fare = ((booking['finalFare'] ?? booking['estimatedFare'] ?? 0) as num).toDouble();
+    final discount = ((booking['discountAmount'] ?? 0) as num).toDouble();
+    return fare > discount ? fare - discount : 0;
   }
 
   Future<void> _executeTripStep(
@@ -571,6 +574,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     dynamic fare,
     String bookingNumber, {
     String? otp,
+    String? cancelReason,
   }) async {
     if (_isPerformingOrderAction) return;
     setState(() => _isPerformingOrderAction = true);
@@ -583,13 +587,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         result = await bookingRepo.acceptBooking(bookingId);
         break;
       case 'arrived':
+        _localArrivedAt = DateTime.now();
         result = await bookingRepo.driverArrived(bookingId);
         break;
       case 'start':
         result = await bookingRepo.startTrip(bookingId, otp: otp);
         break;
       case 'complete':
-        result = await bookingRepo.completeTrip(bookingId, 8.5, 25);
+        // Camera only, so an old picture from the gallery cannot stand in as proof.
+        XFile? photo;
+        try {
+          photo = await ImagePicker().pickImage(
+            source: ImageSource.camera,
+            maxWidth: 1600,
+            maxHeight: 1600,
+            imageQuality: 80,
+          );
+        } catch (e) {
+          debugPrint('Could not open the camera: $e');
+        }
+        if (!mounted) return;
+        if (photo == null) {
+          setState(() => _isPerformingOrderAction = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Take a photo of the delivery to complete the trip.')),
+          );
+          return;
+        }
+        final uploaded = await bookingRepo.uploadDeliveryProof(bookingId, photo.path);
+        result = uploaded;
+        if (uploaded.isRight()) {
+          result = await bookingRepo.completeTrip(bookingId, 8.5, 25);
+        }
+        break;
+      case 'cancel':
+        result = await bookingRepo.cancelBooking(
+          bookingId,
+          reason: cancelReason ?? 'Customer no-show after waiting time',
+        );
         break;
       default:
         setState(() => _isPerformingOrderAction = false);
@@ -604,7 +639,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         final msg = failure.message.toLowerCase();
         if (msg.contains('already accepted') || msg.contains('conflict')) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text('This ride was already accepted by another driver.'),
               backgroundColor: RaftarColors.textSecondary,
               duration: Duration(seconds: 4),
@@ -622,7 +657,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       },
       (_) {
         if (action == 'complete') {
-          _showTripCompletionDialog(fare: fare, bookingNumber: bookingNumber);
+          _localArrivedAt = null;
+          _ensureWaitingTicker(false);
+          _showCashToCollect(bookingId, bookingNumber);
+        } else if (action == 'cancel') {
+          _localArrivedAt = null;
+          _ensureWaitingTicker(false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Trip cancelled after free waiting time.'),
+              backgroundColor: RaftarColors.textSecondary,
+            ),
+          );
+          _fetchDashboard();
         } else {
           _fetchDashboard();
         }
@@ -641,7 +688,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           children: [
             Container(
               padding: const EdgeInsets.all(8),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: RaftarColors.primaryContainer,
                 shape: BoxShape.circle,
               ),
@@ -655,7 +702,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Enter customer\'s 4-digit verification code to confirm handover:',
               style: TextStyle(fontSize: 13, color: RaftarColors.textSecondary),
             ),
@@ -671,7 +718,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 hintText: '••••',
                 counterText: '',
                 filled: true,
-                fillColor: const Color(0xFFF5F5F5),
+                fillColor: RaftarColors.surfaceMuted,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: const BorderSide(color: RaftarColors.primary),
@@ -683,7 +730,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(null),
-            child: const Text('Cancel', style: TextStyle(color: RaftarColors.textSecondary)),
+            child: Text('Cancel', style: TextStyle(color: RaftarColors.textSecondary)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -709,12 +756,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   void _showIncomingOrderModal(Map<String, dynamic> order) {
-    final bookingId = (order['bookingId'] ?? order['id'] ?? 'RG-1003').toString();
+    final bookingId = (order['bookingId'] ?? order['id'] ?? '').toString();
     _currentIncomingOrderId = bookingId;
     _isIncomingModalShowing = true;
 
     showModalBottomSheet<bool>(
       context: context,
+      // The notification and "order taken" handlers close it through the root
+      // navigator. Opened on the tab's navigator, that pop removed the whole app.
+      useRootNavigator: true,
       isDismissible: false,
       enableDrag: false,
       backgroundColor: Colors.transparent,
@@ -724,15 +774,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       _isIncomingModalShowing = false;
       _currentIncomingOrderId = null;
       if (accepted == true) {
-        final fare = order['estimatedFare'] ?? order['finalFare'] ?? 180;
-        final bookingNumber = order['bookingNumber'] as String? ?? 'RG-001';
+        final fare = order['estimatedFare'] ?? order['finalFare'] ?? 0;
+        final bookingNumber = order['bookingNumber'] as String? ?? '';
         _executeTripStep(bookingId, 'accept', fare, bookingNumber);
       }
     });
   }
 
+  /// Reads the settled booking: waiting charges and discounts change what is owed.
+  Future<void> _showCashToCollect(String bookingId, String bookingNumber) async {
+    Map<String, dynamic>? booking;
+    try {
+      final res = await ref.read(apiClientProvider).get('/api/v1/bookings/$bookingId');
+      booking = Map<String, dynamic>.from((res['data'] ?? res) as Map);
+    } catch (_) {
+      // Shown without an amount rather than with a guessed one.
+    }
+    if (!mounted) return;
+    _showTripCompletionDialog(
+      cash: booking == null ? null : _cashDue(booking),
+      discount: ((booking?['discountAmount'] ?? 0) as num).toDouble(),
+      bookingNumber: bookingNumber,
+    );
+  }
+
   void _showTripCompletionDialog({
-    required dynamic fare,
+    required double? cash,
+    required double discount,
     required String bookingNumber,
   }) {
     showDialog(
@@ -757,18 +825,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ),
             ),
             const SizedBox(height: RaftarSpacing.md),
-            const Text(
+            Text(
               'Trip Completed! 🎉',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
-                color: RaftarColors.navy,
+                color: RaftarColors.textPrimary,
               ),
             ),
             const SizedBox(height: 4),
             Text(
               'Order $bookingNumber delivered successfully',
-              style: const TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
+              style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: RaftarSpacing.lg),
@@ -781,13 +849,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ),
               child: Column(
                 children: [
-                  const Text(
-                    'Trip Earnings Credited',
+                  Text(
+                    'Collect from customer',
                     style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '₹$fare',
+                    cash == null ? 'See trip details' : '₹${cash.toStringAsFixed(0)}',
                     style: const TextStyle(
                       fontSize: 32,
                       fontWeight: FontWeight.bold,
@@ -795,16 +863,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     ),
                   ),
                   const SizedBox(height: 6),
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.account_balance_wallet, size: 14, color: RaftarColors.primary),
-                      SizedBox(width: 4),
-                      Text(
-                        'Added directly to your Raftar Wallet',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RaftarColors.primary),
-                      ),
-                    ],
+                  Text(
+                    discount > 0
+                        ? 'Promo ₹${discount.toStringAsFixed(0)} added to your Raftar Wallet'
+                        : 'Cash trip: commission is taken from your wallet',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RaftarColors.primary),
                   ),
                 ],
               ),
@@ -851,15 +915,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final is2Wheeler = (vehicleType?['name'] as String?)?.contains('2-Wheeler') ?? false;
 
     return Scaffold(
-      backgroundColor: RaftarColors.navyDark,
+      backgroundColor: RaftarColors.background,
       drawer: _buildDriverDrawer(driverName, driver, vehicle),
       appBar: AppBar(
-        backgroundColor: RaftarColors.navyDark,
-        foregroundColor: RaftarColors.white,
+        backgroundColor: RaftarColors.background,
+        foregroundColor: RaftarColors.textPrimary,
         elevation: 0,
         leading: Builder(
           builder: (context) => IconButton(
-            icon: const Icon(Icons.menu_rounded, color: RaftarColors.white),
+            icon: Icon(Icons.menu_rounded, color: RaftarColors.textPrimary),
             tooltip: 'Driver Menu',
             onPressed: () => Scaffold.of(context).openDrawer(),
           ),
@@ -871,11 +935,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               children: [
                 CircleAvatar(
                   radius: 19,
-                  backgroundColor: RaftarColors.navyCard,
+                  backgroundColor: RaftarColors.surface,
                   child: Text(
                     driverName.isNotEmpty ? driverName[0].toUpperCase() : 'P',
                     style: const TextStyle(
-                      color: RaftarColors.green,
+                      color: RaftarColors.primary,
                       fontWeight: FontWeight.bold,
                       fontSize: 16,
                     ),
@@ -888,9 +952,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     width: 10,
                     height: 10,
                     decoration: BoxDecoration(
-                      color: _isOnline ? RaftarColors.green : Colors.grey,
+                      color: _isOnline ? RaftarColors.primary : RaftarColors.textSecondary,
                       shape: BoxShape.circle,
-                      border: Border.all(color: RaftarColors.navyDark, width: 2),
+                      border: Border.all(color: RaftarColors.white, width: 2),
                     ),
                   ),
                 ),
@@ -906,23 +970,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     'Hello, $driverName!',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
-                      color: RaftarColors.white,
+                      color: RaftarColors.textPrimary,
                     ),
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.star_rounded, size: 14, color: Color(0xFFFFB300)),
+                      const Icon(Icons.star_rounded, size: 14, color: RaftarColors.warning),
                       const SizedBox(width: 2),
                       Text(
-                        '${(driver?['avgRating'] ?? 4.8).toStringAsFixed(1)} ★',
-                        style: const TextStyle(
+                        _ratingLabel(driver),
+                        style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: RaftarColors.white,
+                          color: RaftarColors.textPrimary,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -931,7 +995,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: _isOnline ? RaftarColors.green : Colors.white60,
+                          color: _isOnline ? RaftarColors.primary : RaftarColors.textSecondary,
                         ),
                       ),
                     ],
@@ -946,15 +1010,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             scale: 0.8,
             child: Switch(
               value: _isOnline,
-              activeThumbColor: RaftarColors.green,
-              activeTrackColor: RaftarColors.green.withValues(alpha: 0.35),
-              inactiveThumbColor: Colors.grey.shade400,
-              inactiveTrackColor: Colors.white12,
+              activeThumbColor: RaftarColors.primary,
+              activeTrackColor: RaftarColors.primary.withValues(alpha: 0.35),
+              inactiveThumbColor: RaftarColors.textSecondary,
+              inactiveTrackColor: RaftarColors.border,
               onChanged: _isTogglingStatus ? null : (_) => _toggleAvailability(),
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.notifications_none_rounded, color: RaftarColors.white),
+            icon: Icon(Icons.notifications_none_rounded, color: RaftarColors.textPrimary),
             tooltip: 'Alerts',
             onPressed: () {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -963,7 +1027,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             },
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: RaftarColors.white),
+            icon: Icon(Icons.more_vert, color: RaftarColors.textPrimary),
             onSelected: (value) {
               if (value == 'refresh') {
                 _fetchDashboard();
@@ -974,21 +1038,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               }
             },
             itemBuilder: (context) => [
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'refresh',
                 child: Row(
                   children: [
-                    Icon(Icons.refresh, size: 20, color: RaftarColors.navy),
+                    Icon(Icons.refresh, size: 20, color: RaftarColors.textPrimary),
                     SizedBox(width: 8),
                     Text('Refresh Dashboard'),
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'profile',
                 child: Row(
                   children: [
-                    Icon(Icons.person_outline, size: 20, color: RaftarColors.navy),
+                    Icon(Icons.person_outline, size: 20, color: RaftarColors.textPrimary),
                     SizedBox(width: 8),
                     Text('Driver Profile'),
                   ],
@@ -1026,12 +1090,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
+                        Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
                         const SizedBox(height: RaftarSpacing.md),
                         Text(
                           _errorMessage!,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: RaftarColors.textSecondary),
+                          style: TextStyle(color: RaftarColors.textSecondary),
                         ),
                         const SizedBox(height: RaftarSpacing.lg),
                         ElevatedButton.icon(
@@ -1078,7 +1142,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           _buildEarningsCard(
                             todayEarnings: (today?['earnings'] ?? 0).toDouble(),
                             tripsCount: today?['tripsCount'] ?? 0,
-                            rating: (driver?['avgRating'] ?? 5.0).toDouble(),
+                            rating: (driver?['avgRating'] ?? 0).toDouble(),
                             walletBalance: (wallet?['balance'] ?? 0).toDouble(),
                           ),
                           const SizedBox(height: RaftarSpacing.md),
@@ -1109,25 +1173,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required String kycStatus,
   }) {
     final regNo = vehicle?['registrationNumber'] ?? 'DL--';
-    final model = vehicle?['model'] ?? (is2Wheeler ? 'Bike / Scooter' : 'Truck');
+    final model = vehicle?['model'] as String?;
     final typeName = vehicleType?['name'] ?? (is2Wheeler ? '2-Wheeler' : 'Commercial Vehicle');
     final isKycApproved = kycStatus == 'VERIFIED' || kycStatus == 'APPROVED';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: RaftarSpacing.sm),
       decoration: BoxDecoration(
-        color: RaftarColors.navyCard,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: RaftarColors.navyBorder),
+        border: Border.all(color: RaftarColors.border),
       ),
       child: Row(
         children: [
           CircleAvatar(
             radius: 20,
-            backgroundColor: RaftarColors.navyDark,
+            backgroundColor: RaftarColors.background,
             child: Icon(
               is2Wheeler ? Icons.two_wheeler_rounded : Icons.local_shipping_outlined,
-              color: is2Wheeler ? RaftarColors.green : const Color(0xFFFFB300),
+              color: is2Wheeler ? RaftarColors.primary : RaftarColors.warning,
               size: 22,
             ),
           ),
@@ -1143,42 +1207,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   children: [
                     Text(
                       regNo,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: RaftarColors.white),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: is2Wheeler ? RaftarColors.green.withValues(alpha: 0.15) : const Color(0xFFFFF9C4),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        is2Wheeler ? '2W' : 'YELLOW PLATE',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                          color: is2Wheeler ? RaftarColors.green : Colors.black87,
-                        ),
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: RaftarColors.textPrimary),
                     ),
                   ],
                 ),
                 Text(
-                  '$model • $typeName',
+                  model == null || model == typeName ? '$typeName' : '$model • $typeName',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: RaftarColors.white.withValues(alpha: 0.7)),
+                  style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary.withValues(alpha: 0.7)),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          Container(
+          GestureDetector(
+            onTap: () => context.push(Routes.documents),
+            child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: isKycApproved ? RaftarColors.green.withValues(alpha: 0.15) : const Color(0xFFFFF3E0),
+              color: isKycApproved ? RaftarColors.primary.withValues(alpha: 0.15) : RaftarColors.warning.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isKycApproved ? RaftarColors.green.withValues(alpha: 0.4) : const Color(0xFFFFB74D),
+                color: isKycApproved ? RaftarColors.primary.withValues(alpha: 0.4) : RaftarColors.warning,
                 width: 0.8,
               ),
             ),
@@ -1188,19 +1239,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 Icon(
                   isKycApproved ? Icons.verified : Icons.hourglass_top_rounded,
                   size: 13,
-                  color: isKycApproved ? RaftarColors.green : const Color(0xFFE65100),
+                  color: isKycApproved ? RaftarColors.primary : RaftarColors.warning,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  isKycApproved ? 'Verified' : 'KYC Review',
+                  isKycApproved ? 'Verified' : 'Upload documents',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: isKycApproved ? RaftarColors.green : const Color(0xFFE65100),
+                    color: isKycApproved ? RaftarColors.primary : RaftarColors.warning,
                   ),
                 ),
               ],
             ),
+          ),
           ),
         ],
       ),
@@ -1219,9 +1271,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       margin: const EdgeInsets.only(bottom: RaftarSpacing.md),
       padding: const EdgeInsets.all(RaftarSpacing.md),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF3E0),
+        color: RaftarColors.warning.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFFB74D), width: 1.2),
+        border: Border.all(color: RaftarColors.warning, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1232,12 +1284,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFF9800).withValues(alpha: 0.15),
+                  color: RaftarColors.warning.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.location_off_rounded,
-                  color: Color(0xFFE65100),
+                  color: RaftarColors.warning,
                   size: 22,
                 ),
               ),
@@ -1253,7 +1305,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
-                        color: Color(0xFFB71C1C),
+                        color: RaftarColors.error,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1261,9 +1313,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       isGpsOff
                           ? 'Turn on device location (GPS) in settings so you can go online and receive nearby orders.'
                           : 'Location access is required so customers can track your delivery on the map.',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF5D4037),
+                        color: RaftarColors.textPrimary,
                         height: 1.3,
                       ),
                     ),
@@ -1277,8 +1329,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             alignment: Alignment.centerRight,
             child: ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE65100),
-                foregroundColor: Colors.white,
+                backgroundColor: RaftarColors.warning,
+                foregroundColor: RaftarColors.textPrimary,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1319,10 +1371,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: _isOnline
-              ? [const Color(0xFF1B5E20), const Color(0xFF2E7D32)]
+              ? [RaftarColors.textPrimary, RaftarColors.textPrimary]
               : (hasLocationIssue
-                  ? [const Color(0xFF3E2723), const Color(0xFF5D4037)]
-                  : [RaftarColors.navy, const Color(0xFF243B6A)]),
+                  ? [RaftarColors.textPrimary, RaftarColors.textPrimary]
+                  : [RaftarColors.navy, RaftarColors.navyBorder]),
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -1331,7 +1383,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           BoxShadow(
             color: (_isOnline
                     ? RaftarColors.success
-                    : (hasLocationIssue ? const Color(0xFF5D4037) : RaftarColors.navy))
+                    : (hasLocationIssue ? RaftarColors.textPrimary : RaftarColors.white))
                 .withValues(alpha: 0.25),
             blurRadius: 10,
             offset: const Offset(0, 4),
@@ -1353,9 +1405,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: _isOnline
-                              ? const Color(0xFF43A047)
+                              ? RaftarColors.primary
                               : (hasLocationIssue
-                                  ? const Color(0xFFD84315)
+                                  ? RaftarColors.warning
                                   : Colors.white.withValues(alpha: 0.15)),
                           shape: BoxShape.circle,
                         ),
@@ -1413,9 +1465,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               else
                 Switch(
                   value: _isOnline,
-                  activeThumbColor: const Color(0xFF81C784),
-                  activeTrackColor: const Color(0xFF1B5E20),
-                  inactiveThumbColor: Colors.grey.shade400,
+                  activeThumbColor: RaftarColors.primary,
+                  activeTrackColor: RaftarColors.textPrimary,
+                  inactiveThumbColor: RaftarColors.textSecondary,
                   inactiveTrackColor: Colors.white24,
                   onChanged: (_) => _toggleAvailability(),
                 ),
@@ -1426,7 +1478,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             style: ElevatedButton.styleFrom(
               backgroundColor: _isOnline
                   ? Colors.white.withValues(alpha: 0.18)
-                  : (hasLocationIssue ? const Color(0xFFE65100) : RaftarColors.primary),
+                  : (hasLocationIssue ? RaftarColors.warning : RaftarColors.primary),
               foregroundColor: Colors.white,
               minimumSize: const Size.fromHeight(44),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1452,6 +1504,105 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ],
             ),
           ),
+          const SizedBox(height: RaftarSpacing.sm),
+          _buildGoHomeBanner(),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleGoHomeMode(bool enabled) async {
+    setState(() => _togglingGoHome = true);
+    try {
+      await ref.read(apiClientProvider).patch(
+        '/api/v1/drivers/me/go-home-mode',
+        body: {'enabled': enabled},
+      );
+      if (!mounted) return;
+      setState(() {
+        _goHomeMode = enabled;
+        _togglingGoHome = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            enabled
+                ? 'Go Home mode ON — prioritizing trips towards your home.'
+                : 'Go Home mode OFF.',
+          ),
+          backgroundColor: RaftarColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _togglingGoHome = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$e'),
+          backgroundColor: RaftarColors.error,
+        ),
+      );
+    }
+  }
+
+  Widget _buildGoHomeBanner() {
+    final homeAddress = (_dashboardData?['driver']?['homeAddress'] ?? '').toString();
+    final hasHome = homeAddress.isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: _goHomeMode
+            ? RaftarColors.primary.withValues(alpha: 0.14)
+            : RaftarColors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: _goHomeMode ? RaftarColors.primary : RaftarColors.white.withValues(alpha: 0.24),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.home_rounded,
+            size: 18,
+            color: _goHomeMode ? RaftarColors.primary : RaftarColors.white.withValues(alpha: 0.7),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Go Home Mode',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: RaftarColors.white,
+                  ),
+                ),
+                Text(
+                  hasHome ? homeAddress : 'Set Home Location in Profile',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: RaftarColors.white.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!hasHome)
+            TextButton(
+              onPressed: () => context.go(Routes.profile),
+              child: const Text('Set', style: TextStyle(color: RaftarColors.primary)),
+            )
+          else
+            Switch(
+              value: _goHomeMode,
+              activeThumbColor: RaftarColors.primary,
+              onChanged: _togglingGoHome ? null : _toggleGoHomeMode,
+            ),
         ],
       ),
     );
@@ -1463,9 +1614,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required double rating,
     required double walletBalance,
   }) {
-    final displayEarnings = todayEarnings > 0 ? todayEarnings : 4850.0;
-    final displayTrips = tripsCount > 0 ? tripsCount : 12;
-
     return Column(
       children: [
         // Two side-by-side cards matching Image 1
@@ -1476,9 +1624,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: Container(
                 padding: const EdgeInsets.all(RaftarSpacing.md),
                 decoration: BoxDecoration(
-                  color: RaftarColors.navyCard,
+                  color: RaftarColors.surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: RaftarColors.navyBorder),
+                  border: Border.all(color: RaftarColors.border),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.25),
@@ -1498,50 +1646,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: RaftarColors.white.withValues(alpha: 0.75),
+                            color: RaftarColors.textPrimary.withValues(alpha: 0.75),
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
-                            color: RaftarColors.green.withValues(alpha: 0.15),
+                            color: RaftarColors.primary.withValues(alpha: 0.15),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.currency_rupee_rounded, size: 14, color: RaftarColors.green),
+                          child: const Icon(Icons.currency_rupee_rounded, size: 14, color: RaftarColors.primary),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '₹${displayEarnings.toStringAsFixed(0)}',
-                      style: const TextStyle(
+                      '₹${todayEarnings.toStringAsFixed(0)}',
+                      style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w900,
-                        color: RaftarColors.white,
+                        color: RaftarColors.textPrimary,
                         letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: RaftarColors.green.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.trending_up_rounded, size: 12, color: RaftarColors.green),
-                          SizedBox(width: 3),
-                          Text(
-                            '+12% vs yesterday',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: RaftarColors.green,
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                   ],
@@ -1554,9 +1679,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: Container(
                 padding: const EdgeInsets.all(RaftarSpacing.md),
                 decoration: BoxDecoration(
-                  color: RaftarColors.navyCard,
+                  color: RaftarColors.surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: RaftarColors.navyBorder),
+                  border: Border.all(color: RaftarColors.border),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.25),
@@ -1576,50 +1701,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: RaftarColors.white.withValues(alpha: 0.75),
+                            color: RaftarColors.textPrimary.withValues(alpha: 0.75),
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF2979FF).withValues(alpha: 0.15),
+                            color: RaftarColors.primary.withValues(alpha: 0.15),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.local_shipping_outlined, size: 14, color: Color(0xFF2979FF)),
+                          child: const Icon(Icons.local_shipping_outlined, size: 14, color: RaftarColors.primary),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '$displayTrips Trips',
-                      style: const TextStyle(
+                      '$tripsCount Trips',
+                      style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w900,
-                        color: RaftarColors.white,
+                        color: RaftarColors.textPrimary,
                         letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF2979FF).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.flag_rounded, size: 12, color: Color(0xFF2979FF)),
-                          SizedBox(width: 3),
-                          Text(
-                            'Target: 15 Trips',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF2979FF),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                   ],
@@ -1629,43 +1731,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           ],
         ),
         const SizedBox(height: RaftarSpacing.sm),
-        // Mini stats bar: Wallet Balance, Rating, Login Hours
+        // Mini stats bar: Wallet Balance, Rating
         Container(
           padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: 10),
           decoration: BoxDecoration(
-            color: RaftarColors.navyCard,
+            color: RaftarColors.surface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: RaftarColors.navyBorder),
+            border: Border.all(color: RaftarColors.border),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _buildMiniMetric(
                 label: 'Wallet Balance',
-                value: '₹${walletBalance > 0 ? walletBalance.toStringAsFixed(0) : "1,240"}',
+                value: '₹${walletBalance.toStringAsFixed(0)}',
                 icon: Icons.account_balance_wallet_outlined,
-                color: RaftarColors.green,
+                color: RaftarColors.primary,
                 onTap: () => context.go(Routes.wallet),
               ),
-              Container(width: 1, height: 26, color: RaftarColors.navyBorder),
+              Container(width: 1, height: 26, color: RaftarColors.border),
               _buildMiniMetric(
                 label: 'Rating',
-                value: '${rating > 0 ? rating.toStringAsFixed(1) : 4.8} ★',
+                value: rating > 0 ? '${rating.toStringAsFixed(1)} ★' : 'New',
                 icon: Icons.star_rounded,
-                color: const Color(0xFFFFB300),
-              ),
-              Container(width: 1, height: 26, color: RaftarColors.navyBorder),
-              _buildMiniMetric(
-                label: 'Online Time',
-                value: '6.5 hrs',
-                icon: Icons.access_time_rounded,
-                color: Colors.cyanAccent,
+                color: RaftarColors.warning,
               ),
             ],
           ),
         ),
       ],
     );
+  }
+
+  String _ratingLabel(Map<String, dynamic>? driver) {
+    final rating = (driver?['avgRating'] as num?) ?? 0;
+    return rating > 0 ? '${rating.toStringAsFixed(1)} ★' : 'New partner';
   }
 
   Widget _buildMiniMetric({
@@ -1686,17 +1786,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           children: [
             Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
-                color: RaftarColors.white,
+                color: RaftarColors.textPrimary,
               ),
             ),
             Text(
               label,
               style: TextStyle(
                 fontSize: 10,
-                color: RaftarColors.white.withValues(alpha: 0.6),
+                color: RaftarColors.textPrimary.withValues(alpha: 0.6),
               ),
             ),
           ],
@@ -1712,24 +1812,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   Widget _buildDriverDrawer(String driverName, Map<String, dynamic>? driver, Map<String, dynamic>? vehicle) {
     return Drawer(
-      backgroundColor: RaftarColors.navyDark,
+      backgroundColor: RaftarColors.background,
       child: SafeArea(
         child: Column(
           children: [
             Container(
               padding: const EdgeInsets.all(RaftarSpacing.lg),
-              decoration: const BoxDecoration(
-                color: RaftarColors.navyCard,
-                border: Border(bottom: BorderSide(color: RaftarColors.navyBorder)),
+              decoration: BoxDecoration(
+                color: RaftarColors.surface,
+                border: Border(bottom: BorderSide(color: RaftarColors.border)),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 26,
-                    backgroundColor: RaftarColors.navyDark,
+                    backgroundColor: RaftarColors.background,
                     child: Text(
                       driverName.isNotEmpty ? driverName[0].toUpperCase() : 'R',
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: RaftarColors.green),
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: RaftarColors.primary),
                     ),
                   ),
                   const SizedBox(width: RaftarSpacing.md),
@@ -1739,16 +1839,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       children: [
                         Text(
                           driverName,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: RaftarColors.white),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
                         ),
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            const Icon(Icons.star_rounded, size: 14, color: Color(0xFFFFB300)),
+                            const Icon(Icons.star_rounded, size: 14, color: RaftarColors.warning),
                             const SizedBox(width: 3),
                             Text(
-                              '${(driver?['avgRating'] ?? 4.8).toStringAsFixed(1)} ★ Partner',
-                              style: TextStyle(fontSize: 12, color: RaftarColors.white.withValues(alpha: 0.8)),
+                              _ratingLabel(driver),
+                              style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary.withValues(alpha: 0.8)),
                             ),
                           ],
                         ),
@@ -1759,44 +1859,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.home_rounded, color: RaftarColors.green),
-              title: const Text('Home Dashboard', style: TextStyle(color: RaftarColors.white)),
+              leading: const Icon(Icons.home_rounded, color: RaftarColors.primary),
+              title: Text('Home Dashboard', style: TextStyle(color: RaftarColors.textPrimary)),
               onTap: () => Navigator.of(context).pop(),
             ),
             ListTile(
-              leading: const Icon(Icons.history_rounded, color: Colors.white70),
-              title: const Text('My Trips', style: TextStyle(color: RaftarColors.white)),
+              leading: Icon(Icons.history_rounded, color: RaftarColors.textSecondary),
+              title: Text('My Trips', style: TextStyle(color: RaftarColors.textPrimary)),
               onTap: () {
                 Navigator.of(context).pop();
                 context.go(Routes.trips);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.account_balance_wallet_outlined, color: Colors.white70),
-              title: const Text('Earnings & Wallet', style: TextStyle(color: RaftarColors.white)),
+              leading: Icon(Icons.account_balance_wallet_outlined, color: RaftarColors.textSecondary),
+              title: Text('Earnings & Wallet', style: TextStyle(color: RaftarColors.textPrimary)),
               onTap: () {
                 Navigator.of(context).pop();
                 context.go(Routes.wallet);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.badge_outlined, color: Colors.white70),
-              title: const Text('Documents & KYC', style: TextStyle(color: RaftarColors.white)),
+              leading: Icon(Icons.badge_outlined, color: RaftarColors.textSecondary),
+              title: Text('Documents & KYC', style: TextStyle(color: RaftarColors.textPrimary)),
               onTap: () {
                 Navigator.of(context).pop();
                 context.push(Routes.documents);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.support_agent_outlined, color: Colors.white70),
-              title: const Text('Driver Support', style: TextStyle(color: RaftarColors.white)),
+              leading: Icon(Icons.support_agent_outlined, color: RaftarColors.textSecondary),
+              title: Text('Driver Support', style: TextStyle(color: RaftarColors.textPrimary)),
               onTap: () {
                 Navigator.of(context).pop();
                 context.push(Routes.helpline);
               },
             ),
             const Spacer(),
-            const Divider(color: RaftarColors.navyBorder),
+            Divider(color: RaftarColors.border),
             ListTile(
               leading: const Icon(Icons.logout_rounded, color: RaftarColors.error),
               title: const Text('Log Out', style: TextStyle(color: RaftarColors.error)),
@@ -1816,97 +1916,138 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Container(
       padding: const EdgeInsets.symmetric(vertical: RaftarSpacing.xl, horizontal: RaftarSpacing.lg),
       decoration: BoxDecoration(
-        color: RaftarColors.navyCard,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: RaftarColors.navyBorder),
+        border: Border.all(color: RaftarColors.border),
       ),
       child: Column(
         children: [
           CircleAvatar(
             radius: 28,
-            backgroundColor: _isOnline ? RaftarColors.green.withValues(alpha: 0.15) : RaftarColors.navyDark,
+            backgroundColor: _isOnline ? RaftarColors.primary.withValues(alpha: 0.15) : RaftarColors.background,
             child: Icon(
               _isOnline ? Icons.radar_rounded : Icons.bedtime_outlined,
               size: 28,
-              color: _isOnline ? RaftarColors.green : Colors.white38,
+              color: _isOnline ? RaftarColors.primary : RaftarColors.textTertiary,
             ),
           ),
           const SizedBox(height: RaftarSpacing.md),
           Text(
             _isOnline ? 'Searching for Orders Nearby...' : 'You are currently Offline',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: RaftarColors.white),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: RaftarColors.textPrimary),
           ),
           const SizedBox(height: 4),
           Text(
             _isOnline
-                ? 'Stay in high demand areas to receive requests faster, or tap below to test an instant order.'
+                ? 'Stay in high demand areas to receive requests faster.'
                 : 'Turn on your availability switch above to start receiving delivery orders.',
-            style: TextStyle(fontSize: 12, color: RaftarColors.white.withValues(alpha: 0.7)),
+            style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary.withValues(alpha: 0.7)),
             textAlign: TextAlign.center,
           ),
-          if (_isOnline) ...[
-            const SizedBox(height: RaftarSpacing.lg),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: RaftarColors.green,
-                foregroundColor: RaftarColors.navyDark,
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                elevation: 2,
-              ),
-              onPressed: _isSimulatingOrder ? null : _simulateOrder,
-              icon: _isSimulatingOrder
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: RaftarColors.navyDark),
-                    )
-                  : const Icon(Icons.bolt_rounded, size: 20),
-              label: Text(
-                _isSimulatingOrder ? 'Creating Test Order...' : 'Simulate Test Order',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
         ],
       ),
     );
   }
 
+  List<Widget> _buildTripMap(Map<String, dynamic> booking) {
+    double? read(String key) => (booking[key] as num?)?.toDouble();
+    final pickupLat = read('pickupLat'), pickupLng = read('pickupLng');
+    final dropLat = read('dropLat'), dropLng = read('dropLng');
+    if (pickupLat == null || pickupLng == null || dropLat == null || dropLng == null) {
+      return const [];
+    }
+    // Drive to the pickup until the trip starts, then to the drop.
+    final toDrop = booking['status'] == 'TRIP_STARTED';
+    return [
+      TripMap(
+        pickupLat: pickupLat,
+        pickupLng: pickupLng,
+        dropLat: dropLat,
+        dropLng: dropLng,
+      ),
+      TextButton.icon(
+        icon: const Icon(Icons.navigation_rounded, size: 18),
+        label: Text(toDrop ? 'Navigate to drop' : 'Navigate to pickup'),
+        onPressed: () async {
+          final opened = await openDirections(
+            toDrop ? dropLat : pickupLat,
+            toDrop ? dropLng : pickupLng,
+          );
+          if (!opened && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not open Google Maps.')),
+            );
+          }
+        },
+      ),
+    ];
+  }
+
   Widget _buildActiveOrderCard(Map<String, dynamic> booking) {
     final bookingId = booking['id'] as String? ?? '';
-    final bookingNumber = booking['bookingNumber'] ?? 'RG-1003';
+    final bookingNumber = booking['bookingNumber'] ?? '';
     final status = booking['status'] as String? ?? 'REQUESTED';
-    final rawFare = booking['finalFare'] ?? booking['estimatedFare'] ?? 850;
-    final fare = (rawFare == 0 || rawFare == 180) ? 850 : rawFare;
+    final rawFare = booking['finalFare'] ?? booking['estimatedFare'] ?? 0;
+    final fare = rawFare;
     final pickup = (booking['pickupAddress'] != null && booking['pickupAddress'].toString().isNotEmpty && booking['pickupAddress'] != 'Pickup Location')
         ? booking['pickupAddress'].toString()
-        : 'Sector 6, Rourkela';
+        : 'Address unavailable';
     final drop = (booking['dropAddress'] != null && booking['dropAddress'].toString().isNotEmpty && booking['dropAddress'] != 'Drop Location')
         ? booking['dropAddress'].toString()
-        : 'Main Market, Rourkela';
-    final packageDesc = booking['packageDescription'] ?? booking['packageType'] ?? 'Hardware Items';
+        : 'Address unavailable';
+    final packageDesc = booking['packageDescription'] ?? booking['packageType'] ?? 'Goods';
     final weight = booking['packageWeightKg'];
     final customer = booking['customer'] as Map<String, dynamic>?;
     final customerUser = customer?['user'] as Map<String, dynamic>?;
-    final customerName = customerUser?['name'] ?? 'Priya Sharma';
-    final customerPhone = customerUser?['phone'] ?? '+91 98765 00001';
-    final distanceKm = booking['estimatedDistanceKm'] ?? 8.5;
-    final durationMin = booking['estimatedDurationMin'] ?? 25;
+    final customerName = customerUser?['name'] ?? 'Customer';
+    final rawPhone = customerUser?['phone']?.toString() ?? '';
+    // 'g_…' is the server's placeholder for a Google account without a number.
+    final customerPhone = rawPhone.startsWith('g_') ? '' : rawPhone;
+    final distanceKm = booking['estimatedDistanceKm'] ?? '—';
+    final durationMin = booking['estimatedDurationMin'] ?? '—';
 
     final isIncoming = status == 'REQUESTED';
+    final isArrived = status == 'DRIVER_ARRIVED';
+    _ensureWaitingTicker(isArrived);
+
+    final freeLoadMin = (booking['freeLoadingMinutes'] as num?)?.toInt() ?? _defaultFreeLoadingMin;
+    final waitRatePerMin = (booking['waitingChargePerMin'] as num?)?.toDouble() ?? _defaultWaitingChargePerMin;
+    DateTime? arrivedAt;
+    if (booking['driverArrivedAt'] != null) {
+      arrivedAt = DateTime.tryParse(booking['driverArrivedAt'].toString());
+    }
+    arrivedAt ??= isArrived ? _localArrivedAt : null;
+
+    int remainingWaitSec = freeLoadMin * 60;
+    int overageMin = 0;
+    if (isArrived && arrivedAt != null) {
+      final elapsedSec = DateTime.now().difference(arrivedAt).inSeconds;
+      remainingWaitSec = (freeLoadMin * 60 - elapsedSec).clamp(0, freeLoadMin * 60);
+      if (elapsedSec > freeLoadMin * 60) {
+        overageMin = (elapsedSec - freeLoadMin * 60) ~/ 60;
+      }
+    }
+    final canDriverCancel = isArrived && arrivedAt != null && remainingWaitSec == 0;
+
+    final fareNum = (fare is num) ? fare.toDouble() : double.tryParse(fare.toString()) ?? 0.0;
+    final baseFare = (booking['baseFare'] as num?)?.toDouble();
+    final distanceCharge = (booking['distanceCharge'] as num?)?.toDouble();
+    // The toll is inside the fare and goes to the driver without commission.
+    final toll = (booking['tollAmount'] as num?)?.toDouble() ?? 0;
+    final commissionAmt = (fareNum - toll) * 0.15;
+    final driverEarning = fareNum - commissionAmt;
 
     return Container(
       decoration: BoxDecoration(
-        color: RaftarColors.navyCard,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isIncoming ? const Color(0xFFFF9800) : RaftarColors.green,
+          color: isIncoming ? RaftarColors.warning : RaftarColors.primary,
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: (isIncoming ? const Color(0xFFFF9800) : RaftarColors.green).withValues(alpha: 0.15),
+            color: (isIncoming ? RaftarColors.warning : RaftarColors.primary).withValues(alpha: 0.15),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -1921,20 +2062,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               margin: const EdgeInsets.only(bottom: RaftarSpacing.sm),
               decoration: BoxDecoration(
-                color: const Color(0xFF331F0A),
+                color: RaftarColors.warning.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFFF9800)),
+                border: Border.all(color: RaftarColors.warning),
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.notification_important_rounded, size: 18, color: Color(0xFFFF9800)),
+                  Icon(Icons.notification_important_rounded, size: 18, color: RaftarColors.warning),
                   SizedBox(width: 8),
                   Text(
                     'NEW DELIVERY REQUEST',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFFFF9800),
+                      color: RaftarColors.warning,
                       letterSpacing: 0.5,
                     ),
                   ),
@@ -1948,10 +2089,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: isIncoming ? const Color(0xFF331F0A) : RaftarColors.green.withValues(alpha: 0.15),
+                  color: isIncoming ? RaftarColors.warning.withValues(alpha: 0.12) : RaftarColors.primary.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: isIncoming ? const Color(0xFFFF9800) : RaftarColors.green.withValues(alpha: 0.3),
+                    color: isIncoming ? RaftarColors.warning : RaftarColors.primary.withValues(alpha: 0.3),
                   ),
                 ),
                 child: Text(
@@ -1959,18 +2100,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: isIncoming ? const Color(0xFFFF9800) : RaftarColors.green,
+                    color: isIncoming ? RaftarColors.warning : RaftarColors.primary,
                   ),
                 ),
               ),
-              Text(
-                '₹$fare',
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
-                  color: RaftarColors.green,
+              if (_showBookingAmount)
+                Text(
+                  '₹$fare',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    color: RaftarColors.primary,
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: RaftarColors.surface.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'Amount Hidden',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: RaftarColors.textPrimary.withValues(alpha: 0.7),
+                    ),
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: RaftarSpacing.xs),
@@ -1979,31 +2137,114 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             children: [
               Text(
                 'Order $bookingNumber',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: RaftarColors.white),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
               ),
               Text(
                 'Est. $distanceKm km • $durationMin min',
-                style: TextStyle(fontSize: 12, color: RaftarColors.white.withValues(alpha: 0.7)),
+                style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary.withValues(alpha: 0.7)),
               ),
             ],
           ),
-          const Divider(height: RaftarSpacing.lg, color: RaftarColors.navyBorder),
+          Divider(height: RaftarSpacing.lg, color: RaftarColors.border),
+
+          if (isArrived) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              margin: const EdgeInsets.only(bottom: RaftarSpacing.sm),
+              decoration: BoxDecoration(
+                color: remainingWaitSec > 0
+                    ? RaftarColors.primary.withValues(alpha: 0.12)
+                    : RaftarColors.warning.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: remainingWaitSec > 0
+                      ? RaftarColors.primary.withValues(alpha: 0.5)
+                      : RaftarColors.warning,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.timer_rounded,
+                    size: 18,
+                    color: remainingWaitSec > 0 ? RaftarColors.primary : RaftarColors.warning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      remainingWaitSec > 0
+                          ? 'Free Waiting Time: ${(remainingWaitSec ~/ 60).toString().padLeft(2, '0')}:${(remainingWaitSec % 60).toString().padLeft(2, '0')} remaining'
+                          : 'Free waiting ended • Extra wait: $overageMin min (+₹${(overageMin * waitRatePerMin).toStringAsFixed(0)})',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: remainingWaitSec > 0 ? RaftarColors.primary : RaftarColors.warning,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          if (((booking['discountAmount'] as num?) ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: RaftarSpacing.sm),
+              child: Text(
+                'Promo trip: collect ₹${_cashDue(booking).toStringAsFixed(0)} cash. '
+                '₹${(booking['discountAmount'] as num).toStringAsFixed(0)} is added to your wallet.',
+                style: const TextStyle(fontWeight: FontWeight.bold, color: RaftarColors.primary),
+              ),
+            ),
+
+          if (_showBookingAmount) ...[
+            Container(
+              padding: const EdgeInsets.all(RaftarSpacing.sm),
+              margin: const EdgeInsets.only(bottom: RaftarSpacing.sm),
+              decoration: BoxDecoration(
+                color: RaftarColors.background.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: RaftarColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Booking Amount Details',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: RaftarColors.textPrimary.withValues(alpha: 0.75),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (baseFare != null) _buildAmountLine('Base Fare', baseFare),
+                  if (distanceCharge != null) _buildAmountLine('Distance Charge', distanceCharge),
+                  _buildAmountLine('Trip Fare', fareNum - toll),
+                  if (toll > 0) _buildAmountLine('Toll (all yours)', toll),
+                  _buildAmountLine('Platform Fee (15%)', -commissionAmt),
+                  Divider(height: 10, color: RaftarColors.border),
+                  _buildAmountLine('Your Net Earning', driverEarning, highlight: true),
+                ],
+              ),
+            ),
+          ],
 
           // Customer details tile
           Container(
             padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.sm, vertical: RaftarSpacing.xs),
             margin: const EdgeInsets.only(bottom: RaftarSpacing.sm),
             decoration: BoxDecoration(
-              color: RaftarColors.navyDark,
+              color: RaftarColors.background,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: RaftarColors.navyBorder),
+              border: Border.all(color: RaftarColors.border),
             ),
             child: Row(
               children: [
-                const CircleAvatar(
+                CircleAvatar(
                   radius: 14,
-                  backgroundColor: RaftarColors.navyCard,
-                  child: Icon(Icons.person, size: 16, color: RaftarColors.green),
+                  backgroundColor: RaftarColors.surface,
+                  child: Icon(Icons.person, size: 16, color: RaftarColors.primary),
                 ),
                 const SizedBox(width: RaftarSpacing.sm),
                 Expanded(
@@ -2012,17 +2253,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     children: [
                       Text(
                         customerName,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.white),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.textPrimary),
                       ),
                       Text(
-                        customerPhone,
-                        style: TextStyle(fontSize: 11, color: RaftarColors.white.withValues(alpha: 0.6)),
+                        customerPhone.isEmpty ? 'No phone number' : customerPhone,
+                        style: TextStyle(fontSize: 11, color: RaftarColors.textPrimary.withValues(alpha: 0.6)),
                       ),
                     ],
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.phone, color: RaftarColors.green, size: 20),
+                if (customerPhone.isNotEmpty) IconButton(
+                  icon: const Icon(Icons.phone, color: RaftarColors.primary, size: 20),
                   tooltip: 'Call Customer',
                   onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -2034,6 +2275,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
           ),
 
+          ..._buildTripMap(booking),
+
           // Pickup Address (matching Image 1 with green icon)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2042,18 +2285,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 margin: const EdgeInsets.only(top: 2),
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: RaftarColors.green.withValues(alpha: 0.15),
+                  color: RaftarColors.primary.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.circle, size: 8, color: RaftarColors.green),
+                child: const Icon(Icons.circle, size: 8, color: RaftarColors.primary),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('PICKUP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: RaftarColors.green)),
-                    Text(pickup, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.white)),
+                    const Text('PICKUP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: RaftarColors.primary)),
+                    Text(pickup, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary)),
                   ],
                 ),
               ),
@@ -2080,7 +2323,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('DROP-OFF', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: RaftarColors.error)),
-                    Text(drop, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.white)),
+                    Text(drop, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary)),
                   ],
                 ),
               ),
@@ -2092,18 +2335,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           Container(
             padding: const EdgeInsets.all(RaftarSpacing.sm),
             decoration: BoxDecoration(
-              color: RaftarColors.navyDark,
+              color: RaftarColors.background,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: RaftarColors.navyBorder),
+              border: Border.all(color: RaftarColors.border),
             ),
             child: Row(
               children: [
-                const Icon(Icons.inventory_2_outlined, size: 16, color: RaftarColors.green),
+                const Icon(Icons.inventory_2_outlined, size: 16, color: RaftarColors.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '$packageDesc ${weight != null ? "($weight kg)" : ""}',
-                    style: TextStyle(fontSize: 12, color: RaftarColors.white.withValues(alpha: 0.9)),
+                    style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary.withValues(alpha: 0.9)),
                   ),
                 ),
               ],
@@ -2117,6 +2360,69 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             bookingNumber: bookingNumber,
             status: status,
             fare: fare,
+            canDriverCancel: canDriverCancel,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAmountLine(String label, double amount, {bool highlight = false}) {
+    final formatted = amount < 0
+        ? '-₹${amount.abs().toStringAsFixed(0)}'
+        : '₹${amount.toStringAsFixed(0)}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: highlight ? 12 : 11,
+              fontWeight: highlight ? FontWeight.bold : FontWeight.normal,
+              color: highlight ? RaftarColors.textPrimary : RaftarColors.textPrimary.withValues(alpha: 0.7),
+            ),
+          ),
+          Text(
+            formatted,
+            style: TextStyle(
+              fontSize: highlight ? 13 : 11,
+              fontWeight: highlight ? FontWeight.bold : FontWeight.w600,
+              color: highlight ? RaftarColors.primary : RaftarColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _promptCancelReason(BuildContext context) async {
+    const reasons = [
+      'Customer not reachable / no-show',
+      'Goods not ready after waiting time',
+      'Unsafe or inaccessible loading area',
+    ];
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Trip'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: reasons
+              .map(
+                (r) => ListTile(
+                  title: Text(r, style: const TextStyle(fontSize: 14)),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.pop(ctx, r),
+                ),
+              )
+              .toList(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Keep Trip'),
           ),
         ],
       ),
@@ -2128,12 +2434,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     required String bookingNumber,
     required String status,
     required dynamic fare,
+    bool canDriverCancel = false,
   }) {
     if (_isPerformingOrderAction) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
-          child: CircularProgressIndicator(color: RaftarColors.green),
+          child: CircularProgressIndicator(color: RaftarColors.primary),
         ),
       );
     }
@@ -2163,8 +2470,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             flex: 2,
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: RaftarColors.green,
-                foregroundColor: RaftarColors.navyDark,
+                backgroundColor: RaftarColors.primary,
+                foregroundColor: RaftarColors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 elevation: 2,
@@ -2178,8 +2485,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     } else if (status == 'DRIVER_ASSIGNED' || status == 'DRIVER_ARRIVING') {
       return ElevatedButton.icon(
         style: ElevatedButton.styleFrom(
-          backgroundColor: RaftarColors.green,
-          foregroundColor: RaftarColors.navyDark,
+          backgroundColor: RaftarColors.primary,
+          foregroundColor: RaftarColors.white,
           minimumSize: const Size.fromHeight(48),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           elevation: 2,
@@ -2189,28 +2496,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         onPressed: () => _executeTripStep(bookingId, 'arrived', fare, bookingNumber),
       );
     } else if (status == 'DRIVER_ARRIVED') {
-      return ElevatedButton.icon(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: RaftarColors.green,
-          foregroundColor: RaftarColors.navyDark,
-          minimumSize: const Size.fromHeight(48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          elevation: 2,
-        ),
-        icon: const Icon(Icons.key_rounded),
-        label: const Text('Enter Pickup OTP & Start Trip', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-        onPressed: () async {
-          final otp = await _promptStartTripOtp(context);
-          if (otp != null && otp.isNotEmpty) {
-            _executeTripStep(bookingId, 'start', fare, bookingNumber, otp: otp);
-          }
-        },
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: RaftarColors.primary,
+              foregroundColor: RaftarColors.white,
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              elevation: 2,
+            ),
+            icon: const Icon(Icons.key_rounded),
+            label: const Text('Enter Pickup OTP & Start Trip', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            onPressed: () async {
+              final otp = await _promptStartTripOtp(context);
+              if (otp != null && otp.isNotEmpty) {
+                _executeTripStep(bookingId, 'start', fare, bookingNumber, otp: otp);
+              }
+            },
+          ),
+          if (canDriverCancel) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: RaftarColors.error,
+                side: const BorderSide(color: RaftarColors.error),
+                minimumSize: const Size.fromHeight(44),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.cancel_outlined, size: 18),
+              label: const Text('Cancel Trip (Customer No-Show)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              onPressed: () async {
+                final reason = await _promptCancelReason(context);
+                if (reason != null && reason.isNotEmpty) {
+                  _executeTripStep(
+                    bookingId,
+                    'cancel',
+                    fare,
+                    bookingNumber,
+                    cancelReason: reason,
+                  );
+                }
+              },
+            ),
+          ],
+        ],
       );
     } else if (status == 'TRIP_STARTED') {
       return ElevatedButton.icon(
         style: ElevatedButton.styleFrom(
-          backgroundColor: RaftarColors.green,
-          foregroundColor: RaftarColors.navyDark,
+          backgroundColor: RaftarColors.primary,
+          foregroundColor: RaftarColors.white,
           minimumSize: const Size.fromHeight(48),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           elevation: 2,
@@ -2227,12 +2564,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Quick Actions',
           style: TextStyle(
             fontWeight: FontWeight.bold,
             fontSize: 16,
-            color: RaftarColors.white,
+            color: RaftarColors.textPrimary,
           ),
         ),
         const SizedBox(height: RaftarSpacing.sm),
@@ -2243,7 +2580,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 title: 'My Trips',
                 subtitle: 'History & Orders',
                 icon: Icons.history_rounded,
-                color: RaftarColors.green,
+                color: RaftarColors.primary,
                 onTap: () => context.go(Routes.trips),
               ),
             ),
@@ -2253,7 +2590,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 title: 'Earnings',
                 subtitle: 'Wallet & Payouts',
                 icon: Icons.account_balance_wallet_outlined,
-                color: Colors.cyanAccent,
+                color: RaftarColors.primary,
                 onTap: () => context.go(Routes.wallet),
               ),
             ),
@@ -2267,7 +2604,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 title: 'Support',
                 subtitle: '24/7 Helpline',
                 icon: Icons.support_agent_outlined,
-                color: const Color(0xFFFFB300),
+                color: RaftarColors.warning,
                 onTap: () => context.push(Routes.helpline),
               ),
             ),
@@ -2277,7 +2614,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 title: 'Documents',
                 subtitle: 'RC & DL Status',
                 icon: Icons.badge_outlined,
-                color: const Color(0xFFE040FB),
+                color: RaftarColors.primary,
                 onTap: () => context.push(Routes.documents),
               ),
             ),
@@ -2300,9 +2637,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       child: Container(
         padding: const EdgeInsets.all(RaftarSpacing.md),
         decoration: BoxDecoration(
-          color: RaftarColors.navyCard,
+          color: RaftarColors.surface,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: RaftarColors.navyBorder),
+          border: Border.all(color: RaftarColors.border),
         ),
         child: Row(
           children: [
@@ -2318,11 +2655,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.white),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.textPrimary),
                   ),
                   Text(
                     subtitle,
-                    style: TextStyle(fontSize: 10, color: RaftarColors.white.withValues(alpha: 0.6)),
+                    style: TextStyle(fontSize: 10, color: RaftarColors.textPrimary.withValues(alpha: 0.6)),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
@@ -2369,28 +2706,28 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
 
   @override
   Widget build(BuildContext context) {
-    final num rawFare = widget.order['estimatedFare'] ?? widget.order['finalFare'] ?? 850;
-    final int fare = (rawFare == 180 || rawFare == 0) ? 850 : rawFare.toInt();
+    final num rawFare = widget.order['estimatedFare'] ?? widget.order['finalFare'] ?? 0;
+    final int fare = rawFare.toInt();
     final pickupRaw = widget.order['pickup'];
     final dropRaw = widget.order['drop'];
     final pickupStr = (pickupRaw is Map ? pickupRaw['address'] : widget.order['pickupAddress'])?.toString();
     final pickup = (pickupStr != null && pickupStr.isNotEmpty && pickupStr != 'Pickup Address')
         ? pickupStr
-        : 'Sector 6, Rourkela';
+        : 'Address unavailable';
     final dropStr = (dropRaw is Map ? dropRaw['address'] : widget.order['dropAddress'])?.toString();
     final drop = (dropStr != null && dropStr.isNotEmpty && dropStr != 'Drop Address')
         ? dropStr
-        : 'Main Market, Rourkela';
-    final dist = widget.order['estimatedDistanceKm'] ?? 8.5;
-    final dur = widget.order['estimatedDurationMin'] ?? 25;
-    final pkg = widget.order['packageType'] ?? 'Hardware Items';
-    final distToPickup = widget.order['distanceToPickupKm'] != null ? '${widget.order['distanceToPickupKm']} km away' : '1.2 km away';
+        : 'Address unavailable';
+    final dist = widget.order['estimatedDistanceKm'] ?? '—';
+    final dur = widget.order['estimatedDurationMin'] ?? '—';
+    final pkg = widget.order['packageType'] ?? 'Goods';
+    final distToPickup = widget.order['distanceToPickupKm'] != null ? '${widget.order['distanceToPickupKm']} km away' : null;
 
     return Container(
-      decoration: const BoxDecoration(
-        color: RaftarColors.navyDark,
+      decoration: BoxDecoration(
+        color: RaftarColors.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border(top: BorderSide(color: RaftarColors.navyBorder)),
+        border: Border(top: BorderSide(color: RaftarColors.border)),
         boxShadow: [
           BoxShadow(
             color: Colors.black54,
@@ -2424,21 +2761,21 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: RaftarColors.green.withValues(alpha: 0.15),
+                          color: RaftarColors.primary.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: RaftarColors.green.withValues(alpha: 0.3)),
+                          border: Border.all(color: RaftarColors.primary.withValues(alpha: 0.3)),
                         ),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.bolt_rounded, size: 14, color: RaftarColors.green),
+                            Icon(Icons.bolt_rounded, size: 14, color: RaftarColors.primary),
                             SizedBox(width: 4),
                             Text(
                               'NEW BOOKING REQUEST',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
-                                color: RaftarColors.green,
+                                color: RaftarColors.primary,
                                 letterSpacing: 0.5,
                               ),
                             ),
@@ -2448,10 +2785,10 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: RaftarColors.navyCard,
+                          color: RaftarColors.surface,
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: remainingSec < 15 ? RaftarColors.error : RaftarColors.green.withValues(alpha: 0.5),
+                            color: remainingSec < 15 ? RaftarColors.error : RaftarColors.primary.withValues(alpha: 0.5),
                           ),
                         ),
                         child: Row(
@@ -2460,7 +2797,7 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                             Icon(
                               Icons.timer_outlined,
                               size: 14,
-                              color: remainingSec < 15 ? RaftarColors.error : RaftarColors.green,
+                              color: remainingSec < 15 ? RaftarColors.error : RaftarColors.primary,
                             ),
                             const SizedBox(width: 4),
                             Text(
@@ -2468,7 +2805,7 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
-                                color: remainingSec < 15 ? RaftarColors.error : RaftarColors.green,
+                                color: remainingSec < 15 ? RaftarColors.error : RaftarColors.primary,
                               ),
                             ),
                           ],
@@ -2482,9 +2819,9 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                     child: LinearProgressIndicator(
                       value: 1.0 - _timerController.value,
                       minHeight: 5,
-                      backgroundColor: RaftarColors.navyCard,
+                      backgroundColor: RaftarColors.surface,
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        remainingSec < 15 ? RaftarColors.error : RaftarColors.green,
+                        remainingSec < 15 ? RaftarColors.error : RaftarColors.primary,
                       ),
                     ),
                   ),
@@ -2501,22 +2838,22 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: RaftarColors.green.withValues(alpha: 0.15),
+                      color: RaftarColors.primary.withValues(alpha: 0.15),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.local_shipping_rounded, color: RaftarColors.green, size: 22),
+                    child: const Icon(Icons.local_shipping_rounded, color: RaftarColors.primary, size: 22),
                   ),
                   const SizedBox(width: 10),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Estimated Earnings',
-                        style: TextStyle(fontSize: 12, color: RaftarColors.white, fontWeight: FontWeight.w500),
+                        style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary, fontWeight: FontWeight.w500),
                       ),
                       Text(
                         '📍 $distToPickup',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RaftarColors.green),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RaftarColors.primary),
                       ),
                     ],
                   ),
@@ -2525,16 +2862,17 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 decoration: BoxDecoration(
-                  color: RaftarColors.green.withValues(alpha: 0.18),
+                  color: RaftarColors.primary.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: RaftarColors.green.withValues(alpha: 0.4)),
+                  border: Border.all(color: RaftarColors.primary.withValues(alpha: 0.4)),
                 ),
                 child: Text(
-                  '₹$fare',
+                  // After 15% commission, which is not taken on the toll.
+                  '₹${(((fare as num) - ((widget.order['tollAmount'] as num?) ?? 0)) * 0.85 + ((widget.order['tollAmount'] as num?) ?? 0)).round()}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 24,
-                    color: RaftarColors.green,
+                    color: RaftarColors.primary,
                   ),
                 ),
               ),
@@ -2544,18 +2882,18 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: RaftarColors.navyCard,
+              color: RaftarColors.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: RaftarColors.navyBorder),
+              border: Border.all(color: RaftarColors.border),
             ),
             child: Row(
               children: [
-                const Icon(Icons.inventory_2_outlined, size: 16, color: RaftarColors.green),
+                const Icon(Icons.inventory_2_outlined, size: 16, color: RaftarColors.primary),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '$pkg • $dist km ($dur mins)',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.white),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary),
                   ),
                 ),
               ],
@@ -2569,10 +2907,10 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                 margin: const EdgeInsets.only(top: 2),
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: RaftarColors.green.withValues(alpha: 0.15),
+                  color: RaftarColors.primary.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.circle, color: RaftarColors.green, size: 8),
+                child: const Icon(Icons.circle, color: RaftarColors.primary, size: 8),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2580,7 +2918,7 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                   pickup,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.white),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary),
                 ),
               ),
             ],
@@ -2604,7 +2942,7 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                   drop,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.white),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary),
                 ),
               ),
             ],
@@ -2616,11 +2954,11 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    side: const BorderSide(color: RaftarColors.navyBorder),
+                    side: BorderSide(color: RaftarColors.border),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Decline', style: TextStyle(color: RaftarColors.white)),
+                  child: Text('Decline', style: TextStyle(color: RaftarColors.textPrimary)),
                 ),
               ),
               const SizedBox(width: 12),
@@ -2628,8 +2966,8 @@ class _IncomingOrderModalState extends State<_IncomingOrderModal>
                 flex: 2,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: RaftarColors.green,
-                    foregroundColor: RaftarColors.navyDark,
+                    backgroundColor: RaftarColors.primary,
+                    foregroundColor: RaftarColors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     elevation: 3,

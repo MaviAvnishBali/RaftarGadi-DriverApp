@@ -26,7 +26,7 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
     },
     {
       'q': 'What should I do in case of an accident or vehicle breakdown?',
-      'a': 'First ensure personal safety and call emergency services if needed. Then tap the Emergency Breakdown Assistance button on this screen or call 1800-723-827 immediately. Our ops team will dispatch a replacement vehicle to secure the customer’s parcel.',
+      'a': 'First ensure personal safety and call emergency services if needed. Then tap the Emergency Breakdown Assistance button on this screen immediately. Our ops team will dispatch a replacement vehicle to secure the customer’s parcel.',
     },
     {
       'q': 'How do I claim reimbursement for toll taxes paid?',
@@ -41,6 +41,8 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
       appBar: AppBar(
         title: const Text('Partner Helpline & FAQs', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: RaftarColors.navy,
+        titleTextStyle: RaftarTheme.navyTitleStyle,
+        systemOverlayStyle: RaftarTheme.navyOverlayStyle,
         foregroundColor: RaftarColors.white,
         elevation: 0,
       ),
@@ -50,10 +52,6 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // 24x7 Call Banner
-            _buildCallBanner(),
-            const SizedBox(height: RaftarSpacing.md),
-
-            // Live Support Chat Action
             _buildLiveChatAction(),
             const SizedBox(height: RaftarSpacing.lg),
 
@@ -62,7 +60,7 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
               'Frequently Asked Questions',
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: RaftarColors.navy,
+                    color: RaftarColors.textPrimary,
                   ),
             ),
             const SizedBox(height: RaftarSpacing.sm),
@@ -77,84 +75,10 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
     );
   }
 
-  Widget _buildCallBanner() {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFB71C1C), Color(0xFFD32F2F)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFFB71C1C).withValues(alpha: 0.3),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(RaftarSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.phone_in_talk, color: Colors.white, size: 24),
-              SizedBox(width: 8),
-              Text(
-                '24x7 Toll-Free Partner Helpline',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Immediate phone assistance for on-trip emergencies, route diversions, or parcel handover issues.',
-            style: TextStyle(color: Colors.white70, fontSize: 12),
-          ),
-          const SizedBox(height: RaftarSpacing.md),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: const Color(0xFFB71C1C),
-              minimumSize: const Size.fromHeight(44),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            icon: const Icon(Icons.call, size: 20),
-            label: const Text('Call 1800-723-827 (Toll Free)', style: TextStyle(fontWeight: FontWeight.bold)),
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Call Partner Helpline'),
-                  content: const Text('Connecting to 24x7 Toll-Free Operations Center:\n\n1800-723-827 (1800-RAF-TAR)'),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: RaftarColors.primary, foregroundColor: Colors.white),
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Dialing 1800-723-827...')),
-                        );
-                      },
-                      child: const Text('Dial Now'),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildLiveChatAction() {
     return Container(
       decoration: BoxDecoration(
-        color: RaftarColors.white,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RaftarColors.border),
       ),
@@ -162,14 +86,14 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
         leading: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: const Color(0xFF00897B).withValues(alpha: 0.12),
+            color: RaftarColors.primary.withValues(alpha: 0.12),
             shape: BoxShape.circle,
           ),
-          child: const Icon(Icons.forum_outlined, color: Color(0xFF00897B), size: 22),
+          child: const Icon(Icons.forum_outlined, color: RaftarColors.primary, size: 22),
         ),
         title: const Text('Chat with Partner Support', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
         subtitle: const Text('Connect with a real support executive live', style: TextStyle(fontSize: 12)),
-        trailing: const Icon(Icons.chevron_right, size: 20, color: RaftarColors.textTertiary),
+        trailing: Icon(Icons.chevron_right, size: 20, color: RaftarColors.textTertiary),
         onTap: () => context.push(Routes.supportChat),
       ),
     );
@@ -179,20 +103,20 @@ class _DriverHelplineScreenState extends State<DriverHelplineScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: RaftarSpacing.sm),
       decoration: BoxDecoration(
-        color: RaftarColors.white,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: RaftarColors.border),
       ),
       child: ExpansionTile(
         title: Text(
           faq['q']!,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: RaftarColors.navy),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: RaftarColors.textPrimary),
         ),
         childrenPadding: const EdgeInsets.fromLTRB(RaftarSpacing.md, 0, RaftarSpacing.md, RaftarSpacing.md),
         children: [
           Text(
             faq['a']!,
-            style: const TextStyle(fontSize: 12, color: RaftarColors.textSecondary, height: 1.4),
+            style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary, height: 1.4),
           ),
         ],
       ),

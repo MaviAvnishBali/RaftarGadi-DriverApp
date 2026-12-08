@@ -10,7 +10,7 @@ class DriverWelcomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: RaftarColors.navyDark,
+      backgroundColor: RaftarColors.background,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -26,7 +26,7 @@ class DriverWelcomeScreen extends StatelessWidget {
                 'Be a Raftar\nDriver Partner',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      color: RaftarColors.white,
+                      color: RaftarColors.textPrimary,
                       fontSize: 28,
                       fontWeight: FontWeight.w800,
                       height: 1.2,
@@ -37,7 +37,7 @@ class DriverWelcomeScreen extends StatelessWidget {
                 'Deliver more. Earn more\nwith Raftar Gaddi.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: RaftarColors.white.withValues(alpha: 0.75),
+                      color: RaftarColors.textPrimary.withValues(alpha: 0.75),
                       fontSize: 15,
                       height: 1.4,
                     ),
@@ -55,23 +55,33 @@ class DriverWelcomeScreen extends StatelessWidget {
                 label: 'Get Started',
                 onPressed: () => context.push(Routes.login),
               ),
-              const SizedBox(height: RaftarSpacing.sm),
+              const SizedBox(height: RaftarSpacing.md),
 
-              // 4. Secondary Login Text Link
-              Center(
-                child: TextButton(
-                  onPressed: () => context.push(Routes.login),
-                  child: const Text(
-                    'Login',
-                    style: TextStyle(
-                      color: RaftarColors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                    ),
+              // 4. High-Contrast Outlined Login Button
+              OutlinedButton(
+                onPressed: () => context.push(Routes.login),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  backgroundColor: RaftarColors.surface,
+                  side: BorderSide(
+                    color: RaftarColors.textPrimary.withValues(alpha: 0.35),
+                    width: 1.5,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: Text(
+                  'Already a Partner? Login',
+                  style: TextStyle(
+                    color: RaftarColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    letterSpacing: 0.2,
                   ),
                 ),
               ),
-              const SizedBox(height: RaftarSpacing.xs),
+              const SizedBox(height: RaftarSpacing.sm),
             ],
           ),
         ),

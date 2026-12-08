@@ -175,6 +175,8 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
       backgroundColor: RaftarColors.surfaceMuted,
       appBar: AppBar(
         backgroundColor: RaftarColors.navy,
+        titleTextStyle: RaftarTheme.navyTitleStyle,
+        systemOverlayStyle: RaftarTheme.navyOverlayStyle,
         foregroundColor: RaftarColors.white,
         elevation: 1,
         titleSpacing: 0,
@@ -194,7 +196,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
                     width: 10,
                     height: 10,
                     decoration: BoxDecoration(
-                      color: Colors.greenAccent,
+                      color: RaftarColors.primary,
                       shape: BoxShape.circle,
                       border: Border.all(color: RaftarColors.navy, width: 2),
                     ),
@@ -225,28 +227,6 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.phone_in_talk_rounded, color: Colors.greenAccent),
-            tooltip: 'Call 24/7 Helpline',
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Partner Helpline'),
-                  content: const Text(
-                    '24x7 Operations Emergency Helpline:\n\n1800-723-827 (1800-RAF-TAR)',
-                    style: TextStyle(fontSize: 14),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(ctx).pop(),
-                      child: const Text('Close'),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Refresh',
             onPressed: () {
@@ -260,7 +240,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
         ],
       ),
       body: _isLoading
-          ? const Center(
+          ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -285,7 +265,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
                         Text(
                           _errorMessage!,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: RaftarColors.navy, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: RaftarColors.textPrimary, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: RaftarSpacing.lg),
                         ElevatedButton.icon(
@@ -334,9 +314,9 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: 8),
       decoration: BoxDecoration(
-        color: RaftarColors.accent.withValues(alpha: 0.15),
+        color: RaftarColors.primary.withValues(alpha: 0.15),
         border: Border(
-          bottom: BorderSide(color: RaftarColors.accent.withValues(alpha: 0.3)),
+          bottom: BorderSide(color: RaftarColors.primary.withValues(alpha: 0.3)),
         ),
       ),
       child: Row(
@@ -346,10 +326,10 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
           Expanded(
             child: Text(
               'Trip Context: #$displayId',
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 12,
-                color: RaftarColors.navy,
+                color: RaftarColors.textPrimary,
               ),
             ),
           ),
@@ -376,12 +356,12 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: RaftarSpacing.sm),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: RaftarColors.surface,
             borderRadius: BorderRadius.circular(RaftarRadii.md),
             border: Border.all(color: RaftarColors.border),
           ),
           child: Column(
-            children: const [
+            children: [
               Icon(Icons.shield_outlined, size: 16, color: RaftarColors.primary),
               SizedBox(height: 4),
               Text(
@@ -404,12 +384,12 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
-              color: Colors.grey.shade200,
+              color: RaftarColors.border,
               borderRadius: BorderRadius.circular(RaftarRadii.pill),
             ),
             child: Text(
               msg.message,
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 11, fontWeight: FontWeight.w500),
+              style: TextStyle(color: RaftarColors.textSecondary, fontSize: 11, fontWeight: FontWeight.w500),
             ),
           ),
         ),
@@ -442,7 +422,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: isMe ? RaftarColors.primary : Colors.white,
+                color: isMe ? RaftarColors.primary : RaftarColors.surface,
                 borderRadius: BorderRadius.only(
                   topLeft: const Radius.circular(RaftarRadii.lg),
                   topRight: const Radius.circular(RaftarRadii.lg),
@@ -479,7 +459,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
                     msg.message,
                     style: TextStyle(
                       fontSize: 14,
-                      color: isMe ? Colors.white : RaftarColors.navy,
+                      color: isMe ? Colors.white : RaftarColors.white,
                       height: 1.35,
                     ),
                   ),
@@ -499,7 +479,7 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
                         Icon(
                           msg.isRead ? Icons.done_all_rounded : Icons.check_rounded,
                           size: 13,
-                          color: msg.isRead ? Colors.lightBlueAccent : Colors.white70,
+                          color: msg.isRead ? RaftarColors.primary : Colors.white70,
                         ),
                       ],
                     ],
@@ -520,20 +500,20 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
     if (isResolved) {
       return Container(
         padding: const EdgeInsets.all(RaftarSpacing.md),
-        color: Colors.white,
+        color: RaftarColors.surface,
         child: SafeArea(
           top: false,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Row(
+              Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.check_circle_outline_rounded, color: Colors.green, size: 18),
+                  Icon(Icons.check_circle_outline_rounded, color: RaftarColors.primary, size: 18),
                   SizedBox(width: 6),
                   Text(
                     'This support session was marked as resolved.',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.black87),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: RaftarColors.textPrimary),
                   ),
                 ],
               ),
@@ -568,8 +548,8 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: const Border(top: BorderSide(color: RaftarColors.border)),
+        color: RaftarColors.surface,
+        border: Border(top: BorderSide(color: RaftarColors.border)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.05),
@@ -592,12 +572,12 @@ class _DriverChatScreenState extends ConsumerState<DriverChatScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md),
                 child: TextField(
                   controller: _messageController,
-                  style: const TextStyle(fontSize: 14, color: RaftarColors.navy),
+                  style: TextStyle(fontSize: 14, color: RaftarColors.textPrimary),
                   maxLines: 4,
                   minLines: 1,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _sendMessage(),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     hintText: 'Type your message for support...',
                     hintStyle: TextStyle(fontSize: 13, color: RaftarColors.textSecondary),
                     border: InputBorder.none,

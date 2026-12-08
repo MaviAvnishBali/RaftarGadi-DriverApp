@@ -63,7 +63,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
   double get _totalEarnings {
     return _allBookings
         .where((b) => b.status == BookingStatus.completed)
-        .fold(0.0, (sum, b) => sum + b.fare.total);
+        .fold(0.0, (sum, b) => sum + (b.fare.total - b.fare.toll) * 0.85 + b.fare.toll); // no commission on tolls
   }
 
   int get _completedCount =>
@@ -79,6 +79,8 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
       appBar: AppBar(
         title: const Text('Trip History', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: RaftarColors.navy,
+        titleTextStyle: RaftarTheme.navyTitleStyle,
+        systemOverlayStyle: RaftarTheme.navyOverlayStyle,
         foregroundColor: RaftarColors.white,
         elevation: 0,
         actions: [
@@ -138,14 +140,14 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
               label: 'Completed',
               value: '$_completedCount',
               icon: Icons.check_circle_outline,
-              color: const Color(0xFF81C784),
+              color: RaftarColors.primary,
             ),
             Container(width: 1, height: 32, color: Colors.white24),
             _buildStatItem(
               label: 'Earnings',
               value: '₹${_totalEarnings.toStringAsFixed(0)}',
               icon: Icons.currency_rupee,
-              color: const Color(0xFFFFD54F),
+              color: RaftarColors.warning,
             ),
           ],
         ),
@@ -157,8 +159,9 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
     required String label,
     required String value,
     required IconData icon,
-    Color color = Colors.white,
+    Color? color,
   }) {
+    color ??= RaftarColors.textPrimary;
     return Column(
       children: [
         Row(
@@ -179,7 +182,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 11),
+          style: TextStyle(color: RaftarColors.textSecondary, fontSize: 11),
         ),
       ],
     );
@@ -187,7 +190,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
 
   Widget _buildFilterTabs() {
     return Container(
-      color: RaftarColors.white,
+      color: RaftarColors.surface,
       padding: const EdgeInsets.symmetric(horizontal: RaftarSpacing.md, vertical: RaftarSpacing.sm),
       child: Row(
         children: [
@@ -252,7 +255,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: RaftarColors.white,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RaftarColors.border),
       ),
@@ -280,18 +283,18 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            '#${booking.id.length > 8 ? booking.id.substring(booking.id.length - 8).toUpperCase() : booking.id.toUpperCase()}',
-                            style: const TextStyle(
+                            booking.bookingNumber ?? booking.id,
+                            style: TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 12,
-                              color: RaftarColors.navy,
+                              color: RaftarColors.textPrimary,
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           formattedDate,
-                          style: const TextStyle(fontSize: 11, color: RaftarColors.textTertiary),
+                          style: TextStyle(fontSize: 11, color: RaftarColors.textTertiary),
                         ),
                       ],
                     ),
@@ -356,7 +359,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
                         const SizedBox(width: 8),
                         Text(
                           booking.vehicleType.name.toUpperCase(),
-                          style: const TextStyle(fontSize: 11, color: RaftarColors.textSecondary),
+                          style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary),
                         ),
                       ],
                     ),
@@ -375,7 +378,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
                           ),
                         ),
                         const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right, size: 18, color: RaftarColors.textTertiary),
+                        Icon(Icons.chevron_right, size: 18, color: RaftarColors.textTertiary),
                       ],
                     ),
                   ],
@@ -395,28 +398,28 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
 
     switch (status) {
       case BookingStatus.completed:
-        bg = const Color(0xFFE8F5E9);
+        bg = RaftarColors.primaryContainer;
         fg = RaftarColors.success;
         text = 'Completed';
         break;
       case BookingStatus.cancelled:
-        bg = const Color(0xFFFFEBEE);
+        bg = RaftarColors.error.withValues(alpha: 0.12);
         fg = RaftarColors.error;
         text = 'Cancelled';
         break;
       case BookingStatus.inTransit:
-        bg = const Color(0xFFE3F2FD);
-        fg = const Color(0xFF1976D2);
+        bg = RaftarColors.primaryContainer;
+        fg = RaftarColors.primary;
         text = 'In Transit';
         break;
       case BookingStatus.arrivingPickup:
-        bg = const Color(0xFFFFF3E0);
-        fg = const Color(0xFFF57C00);
+        bg = RaftarColors.warning.withValues(alpha: 0.12);
+        fg = RaftarColors.warning;
         text = 'Arriving';
         break;
       case BookingStatus.driverAssigned:
-        bg = const Color(0xFFE1F5FE);
-        fg = const Color(0xFF0288D1);
+        bg = RaftarColors.primaryContainer;
+        fg = RaftarColors.primary;
         text = 'Assigned';
         break;
       default:
@@ -437,7 +440,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
 
   void _showTripDetailsModal(Booking booking) {
     final fare = booking.fare.total;
-    final platformCommission = (fare * 0.15); // 15% standard commission
+    final platformCommission = (fare - booking.fare.toll) * 0.15; // not on the toll
     final driverPayout = fare - platformCommission;
 
     showModalBottomSheet(
@@ -445,8 +448,8 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: RaftarColors.white,
+        decoration: BoxDecoration(
+          color: RaftarColors.surface,
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         padding: const EdgeInsets.all(RaftarSpacing.lg),
@@ -469,41 +472,43 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Order #${booking.id.length > 8 ? booking.id.substring(booking.id.length - 8).toUpperCase() : booking.id.toUpperCase()}',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: RaftarColors.navy),
+                  'Order ${booking.bookingNumber ?? booking.id}',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
                 ),
                 _buildStatusPill(booking.status),
               ],
             ),
             Text(
               DateFormat('EEEE, dd MMMM yyyy • hh:mm a').format(booking.createdAt),
-              style: const TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
+              style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
             ),
             const Divider(height: 24),
 
             // Pickup & Drop
-            const Text('DELIVERY ROUTE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: RaftarColors.textSecondary)),
+            Text('DELIVERY ROUTE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: RaftarColors.textSecondary)),
             const SizedBox(height: 8),
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.circle, color: RaftarColors.success, size: 14),
-              title: const Text('Pickup Point', style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary)),
+              title: Text('Pickup Point', style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary)),
               subtitle: Text(booking.pickup.formattedAddress, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.location_on, color: RaftarColors.error, size: 16),
-              title: const Text('Delivery Point', style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary)),
+              title: Text('Delivery Point', style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary)),
               subtitle: Text(booking.drop.formattedAddress, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ),
             const Divider(height: 24),
 
             // Fare Breakdown
-            const Text('EARNINGS BREAKDOWN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: RaftarColors.textSecondary)),
+            Text('EARNINGS BREAKDOWN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: RaftarColors.textSecondary)),
             const SizedBox(height: 8),
             _buildFareRow('Total Customer Fare', '₹${fare.toStringAsFixed(2)}'),
+            if (booking.fare.toll > 0)
+              _buildFareRow('Includes toll (all yours)', '₹${booking.fare.toll.toStringAsFixed(2)}'),
             _buildFareRow('Platform Commission (15%)', '- ₹${platformCommission.toStringAsFixed(2)}', isNegative: true),
             const Divider(height: 16),
             _buildFareRow('Net Driver Earnings', '₹${driverPayout.toStringAsFixed(2)}', isTotal: true),
@@ -540,7 +545,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
             style: TextStyle(
               fontSize: isTotal ? 14 : 13,
               fontWeight: isTotal ? FontWeight.bold : FontWeight.normal,
-              color: isTotal ? RaftarColors.navy : RaftarColors.textSecondary,
+              color: isTotal ? RaftarColors.textPrimary : RaftarColors.textSecondary,
             ),
           ),
           Text(
@@ -552,7 +557,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
                   ? RaftarColors.success
                   : isNegative
                       ? RaftarColors.error
-                      : RaftarColors.navy,
+                      : RaftarColors.textPrimary,
             ),
           ),
         ],
@@ -567,16 +572,16 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.receipt_long_outlined, size: 64, color: RaftarColors.textTertiary),
+            Icon(Icons.receipt_long_outlined, size: 64, color: RaftarColors.textTertiary),
             const SizedBox(height: RaftarSpacing.md),
             Text(
               _selectedFilter == 'ALL'
                   ? 'No trips recorded yet'
                   : 'No $_selectedFilter trips found',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: RaftarColors.navy),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Trips and deliveries you take will appear here with complete receipts and earnings.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: RaftarColors.textSecondary),
@@ -594,7 +599,7 @@ class _DriverTripsScreenState extends ConsumerState<DriverTripsScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
+            Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
             const SizedBox(height: RaftarSpacing.md),
             Text(_errorMessage ?? 'Failed to load trips'),
             const SizedBox(height: RaftarSpacing.md),

@@ -21,17 +21,12 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
   String _selectedBodyType = 'DELIVERY_BAG';
   bool _busy = false;
   List<dynamic> _types = [];
+  bool _loadingTypes = true;
+  String? _typesError;
 
-  bool get _isTwoWheeler {
-    if (_selectedTypeId == null) return false;
-    final item = _types.firstWhere(
-      (t) => t['id'] == _selectedTypeId,
-      orElse: () => null,
-    );
-    if (item == null) return false;
-    final name = (item['name'] as String? ?? '').toLowerCase();
-    return name.contains('2-wheeler') || name.contains('bike') || name.contains('scooter');
-  }
+  bool get _isTwoWheeler => _types.any(
+        (t) => t['id'] == _selectedTypeId && t['category'] == 'TWO_WHEELER',
+      );
 
   @override
   void initState() {
@@ -40,35 +35,72 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
   }
 
   Future<void> _loadTypes() async {
+    setState(() {
+      _loadingTypes = true;
+      _typesError = null;
+    });
     final result = await ref.read(vehicleRepositoryProvider).getVehicleTypes();
     if (!mounted) return;
     result.match(
-      (_) {
-        setState(() {
-          _types = [
-            {'id': '2w-bike', 'name': '2-Wheeler (Bike / Scooter)', 'maxWeightKg': 20},
-            {'id': '3w-cargo', 'name': '3-Wheeler Cargo', 'maxWeightKg': 500},
-            {'id': 'tata-ace', 'name': 'Tata Ace (Chota Hathi)', 'maxWeightKg': 850},
-            {'id': 'pickup-8ft', 'name': '8ft Pickup / Bolero', 'maxWeightKg': 1200},
-          ];
-          _selectedTypeId = _types.first['id'];
-          _selectedBodyType = 'DELIVERY_BAG';
-        });
-      },
-      (types) => setState(() {
-        _types = types.isNotEmpty
-            ? types
-            : [
-                {'id': '2w-bike', 'name': '2-Wheeler (Bike / Scooter)', 'maxWeightKg': 20},
-                {'id': '3w-cargo', 'name': '3-Wheeler Cargo', 'maxWeightKg': 500},
-                {'id': 'tata-ace', 'name': 'Tata Ace (Chota Hathi)', 'maxWeightKg': 850},
-                {'id': 'pickup-8ft', 'name': '8ft Pickup / Bolero', 'maxWeightKg': 1200},
-              ];
-        if (_types.isNotEmpty) {
-          _selectedTypeId = _types.first['id'];
-          _selectedBodyType = _isTwoWheeler ? 'DELIVERY_BAG' : 'OPEN';
-        }
+      (failure) => setState(() {
+        _loadingTypes = false;
+        _typesError = failure.message;
       }),
+      (types) => setState(() {
+        _loadingTypes = false;
+        _types = types;
+        // The driver picks; nothing is preselected so a wrong type is not sent by default.
+        _selectedTypeId = null;
+      }),
+    );
+  }
+
+  Widget _buildTypeChoices() {
+    if (_loadingTypes) return const Center(child: CircularProgressIndicator());
+    if (_typesError != null || _types.isEmpty) {
+      return Column(
+        children: [
+          Text(
+            _typesError ?? 'No vehicle types are open for registration yet.',
+            textAlign: TextAlign.center,
+          ),
+          TextButton(onPressed: _loadTypes, child: const Text('Retry')),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        for (final t in _types)
+          Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: t['id'] == _selectedTypeId ? RaftarColors.primary : RaftarColors.border,
+                width: t['id'] == _selectedTypeId ? 2 : 1,
+              ),
+            ),
+            child: ListTile(
+              selected: t['id'] == _selectedTypeId,
+              leading: Icon(switch (t['category']) {
+                'TWO_WHEELER' => Icons.two_wheeler_rounded,
+                'THREE_WHEELER' => Icons.electric_rickshaw_rounded,
+                _ => Icons.local_shipping_rounded,
+              }),
+              title: Text(t['name'] as String),
+              subtitle: Text(
+                [
+                  if (t['maxWeightKg'] != null) 'Max ${t['maxWeightKg']} kg',
+                  if ((t['dimensions'] as String? ?? '').isNotEmpty) t['dimensions'] as String,
+                ].join(' • '),
+              ),
+              trailing: t['id'] == _selectedTypeId ? const Icon(Icons.check_circle) : null,
+              onTap: () => setState(() {
+                _selectedTypeId = t['id'] as String;
+                _selectedBodyType = _isTwoWheeler ? 'DELIVERY_BAG' : 'OPEN';
+              }),
+            ),
+          ),
+      ],
     );
   }
 
@@ -122,7 +154,7 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Vehicle registered successfully! Welcome to Raftar Gaddi.'),
-            backgroundColor: Colors.green,
+            backgroundColor: RaftarColors.primary,
           ),
         );
         context.go(Routes.home);
@@ -166,7 +198,7 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
                     title,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.bold,
-                          color: isSelected ? RaftarColors.navy : RaftarColors.textPrimary,
+                          color: isSelected ? RaftarColors.textPrimary : RaftarColors.textPrimary,
                         ),
                   ),
                   Text(
@@ -181,7 +213,7 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
             if (isSelected)
               const Icon(Icons.check_circle, color: RaftarColors.primary, size: 20)
             else
-              const Icon(Icons.radio_button_unchecked, color: RaftarColors.borderStrong, size: 20),
+              Icon(Icons.radio_button_unchecked, color: RaftarColors.borderStrong, size: 20),
           ],
         ),
       ),
@@ -218,44 +250,15 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
               ),
               const SizedBox(height: RaftarSpacing.xl),
 
-              // Vehicle Category / Tier
-              if (_types.isNotEmpty) ...[
-                Text(
-                  'Vehicle Category',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-                const SizedBox(height: RaftarSpacing.sm),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedTypeId,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Select Vehicle Type',
-                    prefixIcon: Icon(
-                      is2W ? Icons.two_wheeler_rounded : Icons.local_shipping_outlined,
-                      color: RaftarColors.textTertiary,
+              Text(
+                'Vehicle Type',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                  items: _types.map((t) {
-                    final weight = t['maxWeightKg'] != null ? ' (Max ${t['maxWeightKg']} kg)' : '';
-                    return DropdownMenuItem<String>(
-                      value: t['id'],
-                      child: Text(
-                        '${t['name']}$weight',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedTypeId = val;
-                      _selectedBodyType = _isTwoWheeler ? 'DELIVERY_BAG' : 'OPEN';
-                    });
-                  },
-                ),
-                const SizedBox(height: RaftarSpacing.xl),
-              ],
+              ),
+              const SizedBox(height: RaftarSpacing.sm),
+              _buildTypeChoices(),
+              const SizedBox(height: RaftarSpacing.xl),
 
               // Number Plate Section
               Row(
@@ -270,16 +273,16 @@ class _VehicleScreenState extends ConsumerState<VehicleScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: is2W ? RaftarColors.primaryContainer : const Color(0xFFFFD54F),
+                      color: is2W ? RaftarColors.primaryContainer : RaftarColors.warning,
                       borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: is2W ? RaftarColors.primary : Colors.black54),
+                      border: Border.all(color: is2W ? RaftarColors.primary : RaftarColors.textSecondary),
                     ),
                     child: Text(
                       is2W ? '2-WHEELER / BIKE' : 'COMMERCIAL (YELLOW PLATE)',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.bold,
-                        color: is2W ? RaftarColors.navy : Colors.black87,
+                        color: is2W ? RaftarColors.textPrimary : RaftarColors.textPrimary,
                       ),
                     ),
                   ),

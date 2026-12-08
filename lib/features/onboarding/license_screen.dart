@@ -115,13 +115,19 @@ class _LicenseScreenState extends ConsumerState<LicenseScreen> {
           SnackBar(content: Text(failure.message)),
         );
       },
-      (_) {
+      (verification) {
         ref.read(sessionControllerProvider.notifier).onLicenseCompleted();
+        // Say what happens next; never claim a check that did not run.
+        final (message, color) = switch (verification) {
+          'VERIFIED' => ('Licence verified. Now add your vehicle.', RaftarColors.primary),
+          'NOT_FOUND' => (
+              'Saved, but your licence did not match government records. Our team will review it.',
+              RaftarColors.warning,
+            ),
+          _ => ('Details saved. Our team will review them. Now add your vehicle.', RaftarColors.textSecondary),
+        };
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Identification details saved successfully! Proceed to vehicle details.'),
-            backgroundColor: Colors.green,
-          ),
+          SnackBar(content: Text(message), backgroundColor: color),
         );
         context.go(Routes.registerVehicle);
       },

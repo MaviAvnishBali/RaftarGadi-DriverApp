@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:core/core.dart';
+import 'package:driver_app/services/firebase_notification_service.dart';
 import 'package:driver_app/services/location_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:repositories/repositories.dart';
@@ -89,6 +91,28 @@ class SessionController extends Notifier<SessionState> {
     );
   }
 
+  /// Used when startup network check times out so a driver with valid cached
+  /// credentials stays logged in instead of being forced to re-login.
+  void restoreCachedOnTimeout() {
+    if (state.isAuthenticated) return;
+    final raw = _store.read<String>(_userKey);
+    final token = _store.read<String>(_tokenKey);
+    if (raw == null || token == null || token.isEmpty) {
+      setUnauthenticated();
+      return;
+    }
+    try {
+      final user = AppUser.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      state = SessionState(
+        status: SessionStatus.authenticated,
+        user: user,
+        stage: OnboardingStage.completed,
+      );
+    } catch (_) {
+      setUnauthenticated();
+    }
+  }
+
   /// Restores a persisted session, if any, and queries the backend to determine onboarding progress.
   Future<void> bootstrap() async {
     try {
@@ -121,8 +145,10 @@ class SessionController extends Notifier<SessionState> {
 
       await profileResult.match(
         (failure) async {
-          // If 401 / unauthorized and we have a refresh token, try refreshing
-          if (failure.message.contains('401') || failure.message.contains('Unauthorized')) {
+          // If unauthorized and we have a refresh token, try refreshing
+          if (failure is AuthFailure ||
+              failure.message.contains('401') ||
+              failure.message.contains('Unauthorized')) {
             if (refreshToken != null && refreshToken.isNotEmpty) {
               final refreshed = await ref.read(authRepositoryProvider).refreshSession(refreshToken);
               final refreshSuccess = await refreshed.match(
@@ -188,6 +214,7 @@ class SessionController extends Notifier<SessionState> {
       stage: stage,
       driverProfile: driverData,
     );
+    unawaited(DriverFirebaseNotificationService.syncToken(ref.read(notificationRepositoryProvider)));
   }
 
   Future<void> signIn(AppUser user) async {

@@ -1,5 +1,7 @@
 import 'package:design_system/design_system.dart';
 import 'package:driver_app/app/router/routes.dart';
+import 'package:driver_app/services/google_auth_service.dart';
+import 'package:driver_app/session/session_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -55,6 +57,34 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     );
   }
 
+  Future<void> _signInWithGoogle() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final result = await DriverGoogleAuthService.signIn(
+      authRepository: ref.read(authRepositoryProvider),
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    await result.match(
+      (failure) async => setState(() => _error = failure.message),
+      (user) async {
+        await ref.read(sessionControllerProvider.notifier).signIn(user);
+        if (!mounted) return;
+        final stage = ref.read(sessionControllerProvider).stage;
+        if (stage == OnboardingStage.needsLicense) {
+          context.go(Routes.registerLicense);
+        } else if (stage == OnboardingStage.needsVehicle) {
+          context.go(Routes.registerVehicle);
+        } else {
+          context.go(Routes.home);
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return DoubleBackExitScope(
@@ -68,17 +98,17 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: RaftarColors.navyCard,
+                color: RaftarColors.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: RaftarColors.navyBorder),
+                border: Border.all(color: RaftarColors.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Mobile Number',
                     style: TextStyle(
-                      color: RaftarColors.white,
+                      color: RaftarColors.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -89,17 +119,17 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                         decoration: BoxDecoration(
-                          color: RaftarColors.navyDark,
+                          color: RaftarColors.background,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: RaftarColors.navyBorder),
+                          border: Border.all(color: RaftarColors.border),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               '🇮🇳 +91',
                               style: TextStyle(
-                                color: RaftarColors.white,
+                                color: RaftarColors.textPrimary,
                                 fontWeight: FontWeight.bold,
                                 fontSize: 14,
                               ),
@@ -112,30 +142,30 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                         child: TextField(
                           controller: _phone,
                           keyboardType: TextInputType.phone,
-                          style: const TextStyle(
-                            color: RaftarColors.white,
+                          style: TextStyle(
+                            color: RaftarColors.textPrimary,
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
                           ),
                           decoration: InputDecoration(
                             hintText: 'Enter 10-digit number',
                             hintStyle: TextStyle(
-                              color: RaftarColors.white.withValues(alpha: 0.35),
+                              color: RaftarColors.textPrimary.withValues(alpha: 0.35),
                               fontSize: 14,
                             ),
                             filled: true,
-                            fillColor: RaftarColors.navyDark,
+                            fillColor: RaftarColors.textPrimary,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(color: RaftarColors.navyBorder),
+                              borderSide: BorderSide(color: RaftarColors.border),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(color: RaftarColors.navyBorder),
+                              borderSide: BorderSide(color: RaftarColors.border),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(color: RaftarColors.green, width: 1.5),
+                              borderSide: const BorderSide(color: RaftarColors.primary, width: 1.5),
                             ),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                           ),
@@ -162,6 +192,35 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               isLoading: _busy,
               onPressed: _requestOtp,
             ),
+            const SizedBox(height: RaftarSpacing.md),
+            OutlinedButton(
+              onPressed: _busy ? null : _signInWithGoogle,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                side: BorderSide(color: RaftarColors.border),
+                backgroundColor: RaftarColors.surface,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CircleAvatar(
+                    radius: 10,
+                    backgroundColor: RaftarColors.error,
+                    child: Text('G', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                  SizedBox(width: 10),
+                  Text(
+                    'Continue with Google',
+                    style: TextStyle(
+                      color: RaftarColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: RaftarSpacing.xl),
             Center(
               child: Wrap(
@@ -171,7 +230,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                   Text(
                     'New driver partner? ',
                     style: TextStyle(
-                      color: RaftarColors.white.withValues(alpha: 0.6),
+                      color: RaftarColors.textPrimary.withValues(alpha: 0.6),
                       fontSize: 13,
                     ),
                   ),
@@ -180,7 +239,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                     child: const Text(
                       'Register Now',
                       style: TextStyle(
-                        color: RaftarColors.green,
+                        color: RaftarColors.primary,
                         fontWeight: FontWeight.bold,
                         fontSize: 13,
                       ),
@@ -194,7 +253,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               'By continuing, you agree to our Driver Terms & Conditions.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: RaftarColors.white.withValues(alpha: 0.4),
+                color: RaftarColors.textPrimary.withValues(alpha: 0.4),
                 fontSize: 11,
               ),
             ),

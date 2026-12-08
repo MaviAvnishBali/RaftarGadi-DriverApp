@@ -76,23 +76,32 @@ class LocationService {
   Future<bool> openAppSettings() => Geolocator.openAppSettings();
   Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
 
-  /// Start streaming position updates.
+  void Function(Position position)? _onUpdate;
+  void Function(Object error)? _onError;
+
+  /// Streams position updates. Calling it again only swaps the callbacks: stopping
+  /// the stream also stops the Android foreground service that keeps the app's
+  /// network alive, and it cannot be restarted once the app is in the background.
   Future<void> startTracking({
     required void Function(Position position) onLocationUpdate,
     void Function(Object error)? onError,
   }) async {
-    stopTracking();
+    _onUpdate = onLocationUpdate;
+    _onError = onError;
+    // Subscribe before anything slow, while the app is still in front.
+    _positionSubscription ??= _openStream();
 
-    // Send immediate position upon starting tracking
     try {
-      final initialPosition = await Geolocator.getCurrentPosition(
+      final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       );
-      onLocationUpdate(initialPosition);
+      _onUpdate?.call(position);
     } catch (e) {
-      onError?.call(e);
+      _onError?.call(e);
     }
+  }
 
+  StreamSubscription<Position> _openStream() {
     final LocationSettings locationSettings;
     if (defaultTargetPlatform == TargetPlatform.android) {
       locationSettings = AndroidSettings(
@@ -114,11 +123,16 @@ class LocationService {
       );
     }
 
-    _positionSubscription = Geolocator.getPositionStream(
+    return Geolocator.getPositionStream(
       locationSettings: locationSettings,
     ).listen(
-      onLocationUpdate,
-      onError: onError ?? (e) => debugPrint('Location stream error: $e'),
+      (position) => _onUpdate?.call(position),
+      onError: (Object e) {
+        final report = _onError;
+        // A failed stream is dropped so the next start opens a new one.
+        stopTracking();
+        report == null ? debugPrint('Location stream error: $e') : report(e);
+      },
     );
   }
 
@@ -126,6 +140,8 @@ class LocationService {
   void stopTracking() {
     _positionSubscription?.cancel();
     _positionSubscription = null;
+    _onUpdate = null;
+    _onError = null;
   }
 }
 

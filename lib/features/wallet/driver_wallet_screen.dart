@@ -1,3 +1,4 @@
+import 'package:core/core.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
   String? _errorMessage;
   Map<String, dynamic>? _walletData;
   List<Map<String, dynamic>> _transactions = [];
+  List<Map<String, dynamic>> _incentivePlans = [];
 
   @override
   void initState() {
@@ -33,13 +35,23 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
 
     final walletFuture = walletRepo.getMyWallet();
     final txFuture = walletRepo.getMyTransactions(limit: 30);
+    final incentivesFuture = ref
+        .read(apiClientProvider)
+        .get('/api/v1/incentives/my-progress')
+        .catchError((_) => null);
 
-    final results = await Future.wait([walletFuture, txFuture]);
+    final results = await Future.wait([walletFuture, txFuture, incentivesFuture]);
 
     if (!mounted) return;
 
-    final walletRes = results[0];
-    final txRes = results[1];
+    final walletRes = results[0] as Result<Map<String, dynamic>>;
+    final txRes = results[1] as Result<List<Map<String, dynamic>>>;
+    final incentivesRaw = results[2];
+    final parsedPlans = (incentivesRaw is Map && incentivesRaw['plans'] is List)
+        ? (incentivesRaw['plans'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList()
+        : <Map<String, dynamic>>[];
 
     walletRes.match(
       (failure) {
@@ -51,13 +63,14 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
       (data) {
         final transactions = txRes.match(
           (_) => <Map<String, dynamic>>[],
-          (txList) => txList as List<Map<String, dynamic>>,
+          (txList) => txList,
         );
 
         setState(() {
           _isLoading = false;
-          _walletData = data as Map<String, dynamic>;
+          _walletData = data;
           _transactions = transactions;
+          _incentivePlans = parsedPlans;
         });
       },
     );
@@ -73,6 +86,8 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
       appBar: AppBar(
         title: const Text('My Wallet & Earnings', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: RaftarColors.navy,
+        titleTextStyle: RaftarTheme.navyTitleStyle,
+        systemOverlayStyle: RaftarTheme.navyOverlayStyle,
         foregroundColor: RaftarColors.white,
         elevation: 0,
         actions: [
@@ -99,6 +114,11 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
                         _buildHeroBalanceCard(balance, totalEarned),
                         const SizedBox(height: RaftarSpacing.md),
 
+                        if (_incentivePlans.isNotEmpty) ...[
+                          _buildIncentivesCard(),
+                          const SizedBox(height: RaftarSpacing.md),
+                        ],
+
                         // Payout Schedule Banner
                         _buildPayoutScheduleCard(),
                         const SizedBox(height: RaftarSpacing.md),
@@ -111,12 +131,12 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
                               'Transaction History',
                               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: RaftarColors.navy,
+                                    color: RaftarColors.textPrimary,
                                   ),
                             ),
                             Text(
                               '${_transactions.length} records',
-                              style: const TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
+                              style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
                             ),
                           ],
                         ),
@@ -140,14 +160,14 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [RaftarColors.navy, Color(0xFF1B3A6B)],
+          colors: [RaftarColors.navy, RaftarColors.navyBorder],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: RaftarColors.navy.withValues(alpha: 0.3),
+            color: RaftarColors.white.withValues(alpha: 0.3),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -172,17 +192,17 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF81C784).withValues(alpha: 0.2),
+                  color: RaftarColors.primary.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.lock_clock, size: 12, color: Color(0xFF81C784)),
+                    Icon(Icons.lock_clock, size: 12, color: RaftarColors.primary),
                     SizedBox(width: 4),
                     Text(
                       'Instant Payout',
-                      style: TextStyle(fontSize: 10, color: Color(0xFF81C784), fontWeight: FontWeight.bold),
+                      style: TextStyle(fontSize: 10, color: RaftarColors.primary, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
@@ -238,18 +258,18 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
     return Container(
       padding: const EdgeInsets.all(RaftarSpacing.md),
       decoration: BoxDecoration(
-        color: const Color(0xFFE8F5E9),
+        color: RaftarColors.primaryContainer,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFA5D6A7)),
+        border: Border.all(color: RaftarColors.border),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.info_outline, color: Color(0xFF2E7D32), size: 20),
+          Icon(Icons.info_outline, color: RaftarColors.textPrimary, size: 20),
           SizedBox(width: RaftarSpacing.sm),
           Expanded(
             child: Text(
               'Weekly auto-settlement processes every Monday directly to your registered bank account or UPI ID.',
-              style: TextStyle(fontSize: 12, color: Color(0xFF1B5E20), height: 1.3),
+              style: TextStyle(fontSize: 12, color: RaftarColors.textPrimary, height: 1.3),
             ),
           ),
         ],
@@ -273,15 +293,15 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
     Color amountColor;
 
     if (isWithdrawal) {
-      iconBg = const Color(0xFFFFF3E0);
+      iconBg = RaftarColors.warning.withValues(alpha: 0.12);
       icon = Icons.account_balance;
-      amountColor = const Color(0xFFE65100);
+      amountColor = RaftarColors.warning;
     } else if (isPositive) {
-      iconBg = const Color(0xFFE8F5E9);
+      iconBg = RaftarColors.primaryContainer;
       icon = Icons.add_circle_outline;
       amountColor = RaftarColors.success;
     } else {
-      iconBg = const Color(0xFFFFEBEE);
+      iconBg = RaftarColors.error.withValues(alpha: 0.12);
       icon = Icons.remove_circle_outline;
       amountColor = RaftarColors.error;
     }
@@ -290,7 +310,7 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
       margin: const EdgeInsets.only(bottom: RaftarSpacing.xs),
       padding: const EdgeInsets.all(RaftarSpacing.md),
       decoration: BoxDecoration(
-        color: RaftarColors.white,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: RaftarColors.border),
       ),
@@ -308,12 +328,12 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
               children: [
                 Text(
                   description,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: RaftarColors.navy),
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: RaftarColors.textPrimary),
                 ),
                 if (formattedDate.isNotEmpty)
                   Text(
                     formattedDate,
-                    style: const TextStyle(fontSize: 11, color: RaftarColors.textTertiary),
+                    style: TextStyle(fontSize: 11, color: RaftarColors.textTertiary),
                   ),
               ],
             ),
@@ -336,17 +356,17 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
       padding: const EdgeInsets.all(RaftarSpacing.xl),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: RaftarColors.white,
+        color: RaftarColors.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RaftarColors.border),
       ),
-      child: const Column(
+      child: Column(
         children: [
           Icon(Icons.receipt_outlined, size: 40, color: RaftarColors.textTertiary),
           SizedBox(height: RaftarSpacing.sm),
           Text(
             'No transactions yet',
-            style: TextStyle(fontWeight: FontWeight.bold, color: RaftarColors.navy),
+            style: TextStyle(fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
           ),
           SizedBox(height: 2),
           Text(
@@ -359,9 +379,102 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
     );
   }
 
+  Widget _buildIncentivesCard() {
+    return Container(
+      padding: const EdgeInsets.all(RaftarSpacing.md),
+      decoration: BoxDecoration(
+        color: RaftarColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: RaftarColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.emoji_events_rounded, color: RaftarColors.warning, size: 20),
+              SizedBox(width: 8),
+              Text(
+                'Trip Target Incentives',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: RaftarColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: RaftarSpacing.sm),
+          ..._incentivePlans.map((plan) {
+            final title = (plan['title'] ?? 'Trip Bonus').toString();
+            final period = (plan['period'] ?? 'DAILY').toString();
+            final current = (plan['currentTrips'] as num?)?.toInt() ?? 0;
+            final target = (plan['targetTrips'] as num?)?.toInt() ?? 1;
+            final bonus = (plan['bonusAmount'] as num?)?.toDouble() ?? 0;
+            final progress = ((plan['progress'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+            final achieved = plan['achieved'] == true;
+
+            return Padding(
+              padding: const EdgeInsets.only(top: RaftarSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$title ($period)',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: achieved
+                              ? RaftarColors.success.withValues(alpha: 0.14)
+                              : RaftarColors.primaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          achieved ? 'Earned +₹${bonus.toStringAsFixed(0)}' : '+₹${bonus.toStringAsFixed(0)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: achieved ? RaftarColors.success : RaftarColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 7,
+                    borderRadius: BorderRadius.circular(4),
+                    backgroundColor: RaftarColors.surfaceMuted,
+                    color: achieved ? RaftarColors.success : RaftarColors.primary,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$current / $target trips completed',
+                    style: TextStyle(fontSize: 11, color: RaftarColors.textSecondary),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
   void _showWithdrawalModal(double maxBalance) {
     final amountController = TextEditingController(text: maxBalance.toStringAsFixed(0));
-    final upiController = TextEditingController(text: 'driver@okhdfcbank');
+    final savedUpi = (_walletData?['upiId'] ?? '').toString();
+    final upiController = TextEditingController(
+      text: savedUpi.isNotEmpty ? savedUpi : 'driver@okhdfcbank',
+    );
     bool isSubmitting = false;
 
     showModalBottomSheet(
@@ -370,8 +483,8 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) => Container(
-          decoration: const BoxDecoration(
-            color: RaftarColors.white,
+          decoration: BoxDecoration(
+            color: RaftarColors.surface,
             borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           ),
           padding: EdgeInsets.fromLTRB(
@@ -395,14 +508,14 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
                 ),
               ),
               const SizedBox(height: RaftarSpacing.md),
-              const Text(
-                'Request Payout',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: RaftarColors.navy),
+              Text(
+                'Instant Wallet Withdrawal',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: RaftarColors.textPrimary),
               ),
               const SizedBox(height: 4),
               Text(
-                'Available withdrawable balance: ₹${maxBalance.toStringAsFixed(2)}',
-                style: const TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
+                'Available: ₹${maxBalance.toStringAsFixed(2)} • Min ₹100 • Max ₹25,000 (Instant UPI)',
+                style: TextStyle(fontSize: 12, color: RaftarColors.textSecondary),
               ),
               const SizedBox(height: RaftarSpacing.lg),
 
@@ -441,9 +554,9 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
                       ? null
                       : () async {
                           final enteredAmount = double.tryParse(amountController.text) ?? 0;
-                          if (enteredAmount <= 0 || enteredAmount > maxBalance) {
+                          if (enteredAmount < 100 || enteredAmount > maxBalance) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please enter a valid amount within your balance')),
+                              const SnackBar(content: Text('Enter an amount between ₹100 and your available balance')),
                             );
                             return;
                           }
@@ -501,7 +614,7 @@ class _DriverWalletScreenState extends ConsumerState<DriverWalletScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
+            Icon(Icons.cloud_off_rounded, size: 48, color: RaftarColors.textTertiary),
             const SizedBox(height: RaftarSpacing.md),
             Text(_errorMessage ?? 'Failed to load wallet'),
             const SizedBox(height: RaftarSpacing.md),

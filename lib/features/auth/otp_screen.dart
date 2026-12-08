@@ -4,7 +4,6 @@ import 'package:driver_app/session/session_controller.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mock_data/mock_data.dart' show kDemoOtp;
 import 'package:repositories/repositories.dart';
 
 class OtpScreen extends ConsumerStatefulWidget {
@@ -96,21 +95,6 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                   if (_error != null) setState(() => _error = null);
                   if (value.length == 6) unawaited(_verify());
                 },
-              ),
-              const SizedBox(height: RaftarSpacing.md),
-              Container(
-                padding: const EdgeInsets.all(RaftarSpacing.md),
-                decoration: BoxDecoration(
-                  color: RaftarColors.primaryContainer,
-                  borderRadius: BorderRadius.circular(RaftarRadii.sm),
-                ),
-                child: Text(
-                  'Demo: use code $kDemoOtp',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: RaftarColors.primary,
-                  ),
-                ),
               ),
               const SizedBox(height: RaftarSpacing.xl),
               RaftarButton(

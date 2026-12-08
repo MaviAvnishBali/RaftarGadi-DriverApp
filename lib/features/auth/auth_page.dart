@@ -44,7 +44,7 @@ class AuthPage extends StatelessWidget {
             Text(
               eyebrow.toUpperCase(),
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: RaftarColors.green,
+                color: RaftarColors.primary,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.1,
               ),
@@ -53,7 +53,7 @@ class AuthPage extends StatelessWidget {
             Text(
               title,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: RaftarColors.white,
+                    color: RaftarColors.textPrimary,
                     fontWeight: FontWeight.w800,
                   ),
             ),
@@ -61,7 +61,7 @@ class AuthPage extends StatelessWidget {
             Text(
               subtitle,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: RaftarColors.white.withValues(alpha: 0.7),
+                    color: RaftarColors.textPrimary.withValues(alpha: 0.7),
                   ),
             ),
             const SizedBox(height: RaftarSpacing.xxxl),
@@ -72,7 +72,7 @@ class AuthPage extends StatelessWidget {
     );
 
     return Scaffold(
-      backgroundColor: RaftarColors.navyDark,
+      backgroundColor: RaftarColors.background,
       body: SafeArea(
         child: ResponsiveBuilder(
           mobile: (_) => SingleChildScrollView(child: form),
